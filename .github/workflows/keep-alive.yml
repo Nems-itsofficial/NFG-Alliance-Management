@@ -18,24 +18,29 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Ping Supabase REST API
+        env:
+          SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
         run: |
-          URL="https://ltpapowuiglswfgvrkjr.supabase.co"
-          KEY="sb_publishable_Y5IpJNJEmy9Exo_hDaOsPg_6KtG8dSx"
-          
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_KEY" ]; then
+            echo "Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY repository secrets!"
+            exit 1
+          fi
+
           echo "Sending heartbeat to Supabase..."
 
           RESPONSE=$(curl -s -w "\n%{http_code}" \
-            -X GET "$URL/rest/v1/ping?select=id" \
-            -H "apikey: $KEY" \
-            -H "Authorization: Bearer $KEY")
-          
+            -X GET "$SUPABASE_URL/rest/v1/ping?select=id" \
+            -H "apikey: $SUPABASE_KEY" \
+            -H "Authorization: Bearer $SUPABASE_KEY")
+
           STATUS=$(echo "$RESPONSE" | tail -n1)
 
           if [ "$STATUS" -ne 200 ]; then
             echo "Heartbeat failed! Status: $STATUS"
             exit 1
           fi
-          
+
           echo "Success! Inactivity timer reset."
 
       - name: Keep GitHub Actions Alive
