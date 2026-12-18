@@ -70,6 +70,7 @@ create table if not exists participation (
   note text default '',
   unique (event_id, member_id)
 );
+create index if not exists idx_participation_member_id on participation (member_id);
 
 -- Tactical battle lineups: Canyon Clash
 create table if not exists canyon_assignments (
@@ -107,10 +108,10 @@ create table if not exists ping (
 insert into ping (id) values (1) on conflict (id) do nothing;
 
 -- ---------------------------------------------------------------
--- Row Level Security: only signed-in officers (created manually in
--- Authentication > Users, with anonymous sign-ins disabled) can
--- read or write alliance data. Only `ping` is publicly readable
--- for the automated GitHub Actions keep-alive check.
+-- Row Level Security: only non-anonymous signed-in officers
+-- (created manually in Authentication > Users) can read or write
+-- alliance data. Uses initPlan-cached (SELECT auth.uid()) checks.
+-- Only `ping` is publicly readable for the GitHub Actions keep-alive.
 -- ---------------------------------------------------------------
 alter table settings enable row level security;
 alter table members enable row level security;
@@ -122,21 +123,29 @@ alter table foundry_assignments enable row level security;
 alter table custom_assignments enable row level security;
 alter table ping enable row level security;
 
-create policy "officers full access" on settings for all
-  using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
-create policy "officers full access" on members for all
-  using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
-create policy "officers full access" on growth for all
-  using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
-create policy "officers full access" on events for all
-  using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
-create policy "officers full access" on participation for all
-  using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
-create policy "officers full access" on canyon_assignments for all
-  using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
-create policy "officers full access" on foundry_assignments for all
-  using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
-create policy "officers full access" on custom_assignments for all
-  using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
+create policy "officers full access" on settings for all to authenticated
+  using ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false)
+  with check ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false);
+create policy "officers full access" on members for all to authenticated
+  using ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false)
+  with check ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false);
+create policy "officers full access" on growth for all to authenticated
+  using ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false)
+  with check ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false);
+create policy "officers full access" on events for all to authenticated
+  using ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false)
+  with check ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false);
+create policy "officers full access" on participation for all to authenticated
+  using ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false)
+  with check ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false);
+create policy "officers full access" on canyon_assignments for all to authenticated
+  using ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false)
+  with check ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false);
+create policy "officers full access" on foundry_assignments for all to authenticated
+  using ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false)
+  with check ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false);
+create policy "officers full access" on custom_assignments for all to authenticated
+  using ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false)
+  with check ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false);
 create policy "public read ping" on ping for select
   using (true);
