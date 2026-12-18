@@ -1,25 +1,30 @@
--- Alliance Command — Supabase schema
--- Run this once in Supabase: Dashboard > SQL Editor > New query > paste all > Run.
+-- Alliance Command — Supabase schema (synced with live DB)
+-- Mirrors the live Postgres schema on project ltpapowuiglswfgvrkjr.
+-- Run once in Supabase: Dashboard > SQL Editor > New query > paste all > Run.
 
 create extension if not exists pgcrypto;
 
--- Single-row settings table (alliance name, leader, thresholds)
+-- Single-row settings table (alliance name, leader, thresholds, custom rank labels)
 create table if not exists settings (
   id int primary key default 1,
   alliance_name text default '',
   leader_name text default '',
   inactivity_days int default 10,
   leaver_retention_days int default 90,
+  rank_labels jsonb default '{}'::jsonb,
   constraint settings_singleton check (id = 1)
 );
 insert into settings (id) values (1) on conflict (id) do nothing;
 
+-- Alliance roster (active, inactive, and former members)
 create table if not exists members (
   id uuid primary key default gen_random_uuid(),
   name text not null,
   game_id text default '',
   rank text default 'R1',
   status text not null default 'active' check (status in ('active', 'inactive', 'left')),
+  custom_role text default '',
+  aliases text[] not null default '{}'::text[],
   join_date date,
   left_date date,
   notes text default '',
@@ -33,39 +38,89 @@ create table if not exists growth (
   previous_power numeric,
   furnace_level text default '',
   classes jsonb default '{}'::jsonb,
+  labyrinth_score int,
+  labyrinth_pos int,
   updated_date date
 );
 
+-- Logged alliance and state events (optionally linked to a Canyon or Foundry battle plan)
 create table if not exists events (
   id uuid primary key default gen_random_uuid(),
   date date not null,
   type text not null,
   name text not null,
-  session text default ''
+  session text default '',
+  mode text default 'score',
+  linked_type text,
+  linked_id uuid
 );
 
+-- Member sign-ups, attendance, duration, roles, and scores per event
 create table if not exists participation (
   id uuid primary key default gen_random_uuid(),
   event_id uuid references events(id) on delete cascade,
   member_id uuid references members(id) on delete cascade,
   signed_up boolean default false,
   attended boolean default false,
-  partial boolean default false,
+  partial boolean default false, -- legacy column retained for backward compatibility
+  duration_status text default 'full',
+  role text default 'joiner',
   score numeric,
+  strategy text default '',
   note text default '',
   unique (event_id, member_id)
 );
 
+-- Tactical battle lineups: Canyon Clash
+create table if not exists canyon_assignments (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  date date,
+  seats jsonb not null default '{}'::jsonb,
+  created_at timestamptz default now()
+);
+
+-- Tactical battle lineups: Foundry Battle (LG1 / LG2)
+create table if not exists foundry_assignments (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  date date,
+  legion text not null default 'LG1',
+  seats jsonb not null default '{}'::jsonb,
+  created_at timestamptz default now()
+);
+
+-- Tactical battle lineups: Custom Events
+create table if not exists custom_assignments (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  date date,
+  teams jsonb not null default '[]'::jsonb,
+  created_at timestamptz default now()
+);
+
+-- Heartbeat table pinged by .github/workflows/keep-alive.yml to prevent free-tier pausing
+create table if not exists ping (
+  id int primary key default 1,
+  created_at timestamptz default now()
+);
+insert into ping (id) values (1) on conflict (id) do nothing;
+
 -- ---------------------------------------------------------------
 -- Row Level Security: only signed-in officers (created manually in
--- Authentication > Users, see README) can read or write anything.
--- There is no public/anonymous access.
+-- Authentication > Users, with anonymous sign-ins disabled) can
+-- read or write alliance data. Only `ping` is publicly readable
+-- for the automated GitHub Actions keep-alive check.
 -- ---------------------------------------------------------------
 alter table settings enable row level security;
 alter table members enable row level security;
 alter table growth enable row level security;
 alter table events enable row level security;
 alter table participation enable row level security;
+alter table canyon_assignments enable row level security;
+alter table foundry_assignments enable row level security;
+alter table custom_assignments enable row level security;
+alter table ping enable row level security;
 
 create policy "officers full access" on settings for all
   using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
@@ -77,3 +132,11 @@ create policy "officers full access" on events for all
   using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
 create policy "officers full access" on participation for all
   using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
+create policy "officers full access" on canyon_assignments for all
+  using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
+create policy "officers full access" on foundry_assignments for all
+  using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
+create policy "officers full access" on custom_assignments for all
+  using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
+create policy "public read ping" on ping for select
+  using (true);
