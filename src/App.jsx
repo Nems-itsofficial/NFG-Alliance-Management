@@ -442,7 +442,9 @@ export default function App() {
         notify(`Couldn't delete plan: ${error.message}`, "error");
         return;
       }
+      await supabase.from("events").update({ linked_type: null, linked_id: null }).eq("linked_type", "canyon").eq("linked_id", id);
       setCanyonAssignments((prev) => prev.filter((a) => a.id !== id));
+      setEvents((prev) => prev.map((e) => (e.linkedType === "canyon" && e.linkedId === id ? { ...e, linkedType: "", linkedId: "" } : e)));
       notify("Plan deleted.", "ok");
     },
     [notify]
@@ -539,7 +541,9 @@ export default function App() {
         notify(`Couldn't delete plan: ${error.message}`, "error");
         return;
       }
+      await supabase.from("events").update({ linked_type: null, linked_id: null }).eq("linked_type", "foundry").eq("linked_id", id);
       setFoundryAssignments((prev) => prev.filter((a) => a.id !== id));
+      setEvents((prev) => prev.map((e) => (e.linkedType === "foundry" && e.linkedId === id ? { ...e, linkedType: "", linkedId: "" } : e)));
       notify("Plan deleted.", "ok");
     },
     [notify]
@@ -605,6 +609,52 @@ export default function App() {
       }
       setCustomAssignments((prev) => prev.filter((a) => a.id !== id));
       notify("Plan deleted.", "ok");
+    },
+    [notify]
+  );
+
+  const bulkDeletePlans = useCallback(
+    async (items) => {
+      const canyonIds = items.filter((i) => i.type === "canyon").map((i) => i.id);
+      const foundryIds = items.filter((i) => i.type === "foundry").map((i) => i.id);
+      const customIds = items.filter((i) => i.type === "custom").map((i) => i.id);
+      if (canyonIds.length) {
+        const { error } = await supabase.from("canyon_assignments").delete().in("id", canyonIds);
+        if (error) {
+          notify(`Couldn't delete Canyon plans: ${error.message}`, "error");
+          return;
+        }
+        await supabase.from("events").update({ linked_type: null, linked_id: null }).eq("linked_type", "canyon").in("linked_id", canyonIds);
+      }
+      if (foundryIds.length) {
+        const { error } = await supabase.from("foundry_assignments").delete().in("id", foundryIds);
+        if (error) {
+          notify(`Couldn't delete Foundry plans: ${error.message}`, "error");
+          return;
+        }
+        await supabase.from("events").update({ linked_type: null, linked_id: null }).eq("linked_type", "foundry").in("linked_id", foundryIds);
+      }
+      if (customIds.length) {
+        const { error } = await supabase.from("custom_assignments").delete().in("id", customIds);
+        if (error) {
+          notify(`Couldn't delete Custom plans: ${error.message}`, "error");
+          return;
+        }
+      }
+      const cSet = new Set(canyonIds);
+      const fSet = new Set(foundryIds);
+      const uSet = new Set(customIds);
+      setCanyonAssignments((prev) => prev.filter((a) => !cSet.has(a.id)));
+      setFoundryAssignments((prev) => prev.filter((a) => !fSet.has(a.id)));
+      setCustomAssignments((prev) => prev.filter((a) => !uSet.has(a.id)));
+      setEvents((prev) =>
+        prev.map((e) =>
+          (e.linkedType === "canyon" && cSet.has(e.linkedId)) || (e.linkedType === "foundry" && fSet.has(e.linkedId))
+            ? { ...e, linkedType: "", linkedId: "" }
+            : e
+        )
+      );
+      notify(`Deleted ${items.length} battle plan${items.length !== 1 ? "s" : ""}.`, "ok");
     },
     [notify]
   );
@@ -893,6 +943,7 @@ export default function App() {
                   onChangeCustomTeams={changeCustomTeams}
                   onExportCustom={exportCustomAssignment}
                   onDeleteCustom={deleteCustomAssignment}
+                  onBulkDeletePlans={bulkDeletePlans}
                 />
               )}
             </div>

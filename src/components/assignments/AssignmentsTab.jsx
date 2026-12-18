@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Download, Plus, Save, Trash2, X } from "lucide-react";
+import { CheckSquare, Download, Plus, Save, Trash2, X } from "lucide-react";
 import { CANYON_TEAMS, FOUNDRY_BUILDINGS } from "../../lib/constants.js";
 import { detectLegion, fmtDate, matchesSearch, planTypeOf, todayStr, uid } from "../../lib/formatters.js";
 import { PoolPanel, SeatPicker } from "../common/SeatPicker.jsx";
@@ -504,9 +504,12 @@ export function AssignmentsTab({
   onChangeCustomTeams,
   onExportCustom,
   onDeleteCustom,
+  onBulkDeletePlans,
 }) {
   const [showNew, setShowNew] = useState(false);
   const [typeFilter, setTypeFilter] = useState("all");
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedKeys, setSelectedKeys] = useState(new Set());
   const [openCanyonId, setOpenCanyonId] = useState(null);
   const [openFoundryId, setOpenFoundryId] = useState(null);
   const [openCustomId, setOpenCustomId] = useState(null);
@@ -540,6 +543,20 @@ export function AssignmentsTab({
   const openFoundry = foundryAssignments.find((a) => a.id === openFoundryId);
   const openCustom = customAssignments.find((a) => a.id === openCustomId);
 
+  const confirmDeleteOne = (type, plan) => {
+    if (!window.confirm(`Delete "${plan.name}"? Any linked event will be unlinked, and this can't be undone.`)) return;
+    if (type === "canyon") {
+      onDeleteCanyon(plan.id);
+      if (openCanyonId === plan.id) setOpenCanyonId(null);
+    } else if (type === "foundry") {
+      onDeleteFoundry(plan.id);
+      if (openFoundryId === plan.id) setOpenFoundryId(null);
+    } else {
+      onDeleteCustom(plan.id);
+      if (openCustomId === plan.id) setOpenCustomId(null);
+    }
+  };
+
   if (openCanyon) {
     return (
       <CanyonEditor
@@ -549,10 +566,7 @@ export function AssignmentsTab({
         pool={poolFor("canyon", openCanyon)}
         onChangeSeats={(seats) => onChangeCanyonSeats(openCanyon.id, seats)}
         onExport={() => onExportCanyon(openCanyon)}
-        onDelete={() => {
-          onDeleteCanyon(openCanyon.id);
-          setOpenCanyonId(null);
-        }}
+        onDelete={() => confirmDeleteOne("canyon", openCanyon)}
         onBack={() => setOpenCanyonId(null)}
       />
     );
@@ -566,10 +580,7 @@ export function AssignmentsTab({
         pool={poolFor("foundry", openFoundry)}
         onChangeSeats={(seats) => onChangeFoundrySeats(openFoundry.id, seats)}
         onExport={() => onExportFoundry(openFoundry)}
-        onDelete={() => {
-          onDeleteFoundry(openFoundry.id);
-          setOpenFoundryId(null);
-        }}
+        onDelete={() => confirmDeleteOne("foundry", openFoundry)}
         onBack={() => setOpenFoundryId(null)}
       />
     );
@@ -582,10 +593,7 @@ export function AssignmentsTab({
         growth={growth}
         onChangeTeams={(teams) => onChangeCustomTeams(openCustom.id, teams)}
         onExport={() => onExportCustom(openCustom)}
-        onDelete={() => {
-          onDeleteCustom(openCustom.id);
-          setOpenCustomId(null);
-        }}
+        onDelete={() => confirmDeleteOne("custom", openCustom)}
         onBack={() => setOpenCustomId(null)}
       />
     );
@@ -602,6 +610,34 @@ export function AssignmentsTab({
   const typeLabel = { canyon: "Canyon Clash", foundry: "Foundry Battle", custom: "Custom" };
   const typeColor = { canyon: "#6FCBEA", foundry: "#F0AD4E", custom: "#B14EFF" };
 
+  const toggleSelectKey = (key) =>
+    setSelectedKeys((prev) => {
+      const next = new Set(prev);
+      next.has(key) ? next.delete(key) : next.add(key);
+      return next;
+    });
+
+  const exitSelectMode = () => {
+    setSelectMode(false);
+    setSelectedKeys(new Set());
+  };
+
+  const handleBulkDelete = async () => {
+    const items = combined
+      .filter((a) => selectedKeys.has(`${a._type}:${a.id}`))
+      .map((a) => ({ type: a._type, id: a.id }));
+    if (items.length === 0) return;
+    if (
+      !window.confirm(
+        `Delete ${items.length} selected battle plan${items.length !== 1 ? "s" : ""}? Any linked events will be unlinked, and this can't be undone.`
+      )
+    ) {
+      return;
+    }
+    await onBulkDeletePlans(items);
+    exitSelectMode();
+  };
+
   return (
     <div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14, flexWrap: "wrap", gap: 10 }}>
@@ -617,10 +653,44 @@ export function AssignmentsTab({
             </button>
           ))}
         </div>
-        <button className="wsc-btn wsc-btn-primary" onClick={() => setShowNew(true)}>
-          <Plus size={13} /> Create battle plan
-        </button>
+        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          {combined.length > 0 &&
+            (!selectMode ? (
+              <button className="wsc-btn wsc-btn-sm" onClick={() => setSelectMode(true)}>
+                <CheckSquare size={13} /> Manage / Delete
+              </button>
+            ) : (
+              <button className="wsc-btn wsc-btn-sm" onClick={exitSelectMode}>
+                <X size={13} /> Cancel
+              </button>
+            ))}
+          <button className="wsc-btn wsc-btn-primary" onClick={() => setShowNew(true)}>
+            <Plus size={13} /> Create battle plan
+          </button>
+        </div>
       </div>
+
+      {selectMode && (
+        <div className="wsc-bulk-bar">
+          <span>{selectedKeys.size} selected</span>
+          <button
+            className="wsc-btn wsc-btn-sm"
+            onClick={() => setSelectedKeys(new Set(combined.map((a) => `${a._type}:${a.id}`)))}
+          >
+            Select all shown
+          </button>
+          {selectedKeys.size > 0 && (
+            <>
+              <button className="wsc-btn wsc-btn-sm wsc-btn-danger" onClick={handleBulkDelete}>
+                <Trash2 size={12} /> Delete selected ({selectedKeys.size})
+              </button>
+              <button className="wsc-btn wsc-btn-sm" onClick={() => setSelectedKeys(new Set())}>
+                Clear
+              </button>
+            </>
+          )}
+        </div>
+      )}
 
       {combined.length === 0 ? (
         <div className="wsc-card">
@@ -632,6 +702,8 @@ export function AssignmentsTab({
       ) : (
         <div className="wsc-grid" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))" }}>
           {combined.map((a) => {
+            const key = `${a._type}:${a.id}`;
+            const isSelected = selectedKeys.has(key);
             let summary;
             if (a._type === "canyon") {
               const filled = Object.values(a.seats || {}).flat().filter(Boolean).length;
@@ -652,14 +724,35 @@ export function AssignmentsTab({
               }
             }
             const onClick = () => {
+              if (selectMode) {
+                toggleSelectKey(key);
+                return;
+              }
               if (a._type === "canyon") setOpenCanyonId(a.id);
               else if (a._type === "foundry") setOpenFoundryId(a.id);
               else setOpenCustomId(a.id);
             };
             return (
-              <div key={`${a._type}-${a.id}`} className="wsc-card wsc-card-interactive" onClick={onClick}>
+              <div
+                key={key}
+                className="wsc-card wsc-card-interactive"
+                style={isSelected ? { borderColor: "var(--frost)", boxShadow: "0 0 0 2px var(--frost-glow)" } : undefined}
+                onClick={onClick}
+              >
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8, marginBottom: 6 }}>
-                  <div style={{ fontWeight: 700, fontSize: 14.5, lineHeight: 1.3 }}>{a.name}</div>
+                  <div style={{ display: "flex", alignItems: "flex-start", gap: 8, minWidth: 0 }}>
+                    {selectMode && (
+                      <input
+                        type="checkbox"
+                        className="wsc-checkbox"
+                        style={{ marginTop: 2, flexShrink: 0 }}
+                        checked={isSelected}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={() => toggleSelectKey(key)}
+                      />
+                    )}
+                    <div style={{ fontWeight: 700, fontSize: 14.5, lineHeight: 1.3 }}>{a.name}</div>
+                  </div>
                   <span
                     className="wsc-role-badge"
                     style={{
@@ -676,8 +769,25 @@ export function AssignmentsTab({
                 <div style={{ fontSize: 12, color: "var(--steel-dim)", marginBottom: 12 }}>
                   {a.date ? fmtDate(a.date) : "No date set"}
                 </div>
-                <div style={{ fontFamily: "var(--font-mono)", fontSize: 12.5, color: "var(--frost)", fontWeight: 600 }}>
-                  {summary}
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                  <div style={{ fontFamily: "var(--font-mono)", fontSize: 12.5, color: "var(--frost)", fontWeight: 600 }}>
+                    {summary}
+                  </div>
+                  {!selectMode && (
+                    <button
+                      type="button"
+                      className="wsc-btn wsc-btn-icon wsc-btn-danger"
+                      style={{ padding: 5 }}
+                      title={`Delete "${a.name}"`}
+                      aria-label={`Delete ${a.name}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        confirmDeleteOne(a._type, a);
+                      }}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  )}
                 </div>
               </div>
             );
