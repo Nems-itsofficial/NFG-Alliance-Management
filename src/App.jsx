@@ -411,8 +411,8 @@ const SKILL_LABELS = ["No skill", "1st skill", "2nd skill", "3rd skill"];
 
 // ---------------------------------------------------------------- data layer (Supabase)
 const rowToMember = (r) => ({ id: r.id, name: r.name, gameId: r.game_id || "", rank: r.rank, status: r.status, customRole: r.custom_role || "", joinDate: r.join_date || "", leftDate: r.left_date || "", notes: r.notes || "", aliases: Array.isArray(r.aliases) ? r.aliases : [] });
-// aliases is only written when there are some, so everything keeps working before the aliases column exists
-const memberToRow = (m) => ({ name: m.name, game_id: m.gameId || "", rank: m.rank, status: m.status, custom_role: m.customRole || "", join_date: m.joinDate || null, left_date: m.leftDate || null, notes: m.notes || "", ...(m.aliases && m.aliases.length ? { aliases: m.aliases } : {}) });
+// aliases column is text[] NOT NULL DEFAULT '{}' in live Supabase, so always write it (including [] when cleared)
+const memberToRow = (m) => ({ name: m.name, game_id: m.gameId || "", rank: m.rank, status: m.status, custom_role: m.customRole || "", join_date: m.joinDate || null, left_date: m.leftDate || null, notes: m.notes || "", aliases: Array.isArray(m.aliases) ? m.aliases : [] });
 const rowToGrowth = (r) => ({ memberId: r.member_id, power: r.power ?? "", previousPower: r.previous_power ?? "", furnaceLevel: r.furnace_level || "", classes: r.classes || {}, updatedDate: r.updated_date || "", labyrinthScore: r.labyrinth_score ?? "", labyrinthPos: r.labyrinth_pos ?? "" });
 const growthToRow = (g) => ({ member_id: g.memberId, power: g.power === "" ? null : g.power, previous_power: g.previousPower === "" ? null : g.previousPower, furnace_level: g.furnaceLevel || "", classes: g.classes || {}, updated_date: g.updatedDate || null, ...(g.labyrinthScore !== "" && g.labyrinthScore != null ? { labyrinth_score: g.labyrinthScore } : {}), ...(g.labyrinthPos !== "" && g.labyrinthPos != null ? { labyrinth_pos: g.labyrinthPos } : {}) });
 const rowToEvent = (r) => ({ id: r.id, date: r.date, type: r.type, name: r.name, session: r.session || "", mode: r.mode || "score", linkedType: r.linked_type || "", linkedId: r.linked_id || "" });
@@ -574,6 +574,13 @@ const STYLE = `
 .wsc-power-value { font-family:var(--font-mono); font-size:38px; font-weight:700; color:var(--frost);
   text-shadow:0 0 20px rgba(111,203,234,0.5); line-height:1.15; letter-spacing:0.01em; }
 .wsc-power-sub { font-size:12.5px; color:var(--steel-dim); margin-top:2px; }
+.wsc-toast-wrap { position:fixed; right:18px; bottom:18px; z-index:90; display:flex; flex-direction:column; gap:8px; max-width:360px; pointer-events:none; }
+.wsc-toast { pointer-events:auto; background:var(--panel); border:1px solid var(--border); border-left:3px solid var(--frost);
+  color:var(--white); border-radius:9px; padding:10px 14px; font-size:13px; box-shadow:0 8px 24px rgba(0,0,0,0.45);
+  display:flex; align-items:center; justify-content:space-between; gap:10px; cursor:pointer; }
+.wsc-toast-err { border-left-color:var(--danger); }
+.wsc-toast-ok { border-left-color:var(--success); }
+@media (max-width: 760px) { .wsc-toast-wrap { right:12px; left:12px; bottom:74px; max-width:none; } }
 `;
 
 function RankBadge({ rank }) {
@@ -736,9 +743,9 @@ function ConfigModal({ config, onClose, onSave, onExportExcel, onExportSummary, 
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
-    if (!window.confirm("Importing replaces all current roster, growth, event, and settings data in this app. Continue?")) return;
+    if (!window.confirm("Importing replaces all current roster, growth, event, battle plan, and settings data in this app. Continue?")) return;
     try { await onImportBackup(file); setImportMsg("Import complete."); }
-    catch (err) { setImportMsg("Couldn't read that file — make sure it's a backup exported from this app."); }
+    catch (err) { setImportMsg(err?.message ? `Import failed: ${err.message}` : "Couldn't read that file — make sure it's a backup exported from this app."); }
   };
 
   return (
@@ -782,7 +789,8 @@ function ConfigModal({ config, onClose, onSave, onExportExcel, onExportSummary, 
   );
 }
 function MemberModal({ member, onClose, onSave, onDelete }) {
-  const [form, setForm] = useState(member || { name: "", gameId: "", rank: "R1", status: "active", customRole: "", joinDate: "", leftDate: "", notes: "" });
+  const [form, setForm] = useState(member || { name: "", gameId: "", rank: "R1", status: "active", customRole: "", joinDate: "", leftDate: "", notes: "", aliases: [] });
+  const [aliasText, setAliasText] = useState((member?.aliases || []).join(", "));
   const isEdit = !!member;
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
   const canSave = form.name.trim().length > 0;
@@ -790,6 +798,16 @@ function MemberModal({ member, onClose, onSave, onDelete }) {
   const toggleLeft = (checked) => {
     if (checked && !form.leftDate) set("leftDate", todayStr());
     setForm((f) => ({ ...f, status: checked ? "left" : "active" }));
+  };
+  const parseAliases = (raw) => {
+    const seen = new Set();
+    return raw.split(",").map((s) => s.trim()).filter((s) => {
+      if (!s) return false;
+      const key = s.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
   };
   return (
     <Modal title={isEdit ? "Edit member" : "Add member"} onClose={onClose}>
@@ -799,14 +817,14 @@ function MemberModal({ member, onClose, onSave, onDelete }) {
         <input className="wsc-input" value={form.gameId} onChange={(e) => set("gameId", e.target.value)} placeholder="123456789" /></div>
       <div className="wsc-field">
         <label className="wsc-label">Search Tags / Plain-Text Name (Optional)</label>
-        <input 
-          className="wsc-input" 
-          value={(form.aliases || []).join(", ")} 
-          onChange={(e) => set("aliases", e.target.value.split(",").map(s => s.trim()).filter(Boolean))} 
-          placeholder="e.g. Nemesis" 
+        <input
+          className="wsc-input"
+          value={aliasText}
+          onChange={(e) => setAliasText(e.target.value)}
+          placeholder="e.g. Nemesis, Nem"
         />
         <div style={{ fontSize: 12, color: "var(--steel-dim)", marginTop: 4 }}>
-          Add normal letters here if their name uses special characters, so you can still search them easily.
+          Separate multiple tags with commas. Add normal letters here if their name uses special characters, so you can still search them easily.
         </div>
       </div>
       <div style={{ display: "flex", gap: 10 }}>
@@ -835,7 +853,7 @@ function MemberModal({ member, onClose, onSave, onDelete }) {
         <div style={{ display: "flex", gap: 8 }}>
           <button className="wsc-btn" onClick={onClose}>Cancel</button>
           <button className="wsc-btn wsc-btn-primary" disabled={!canSave} style={{ opacity: canSave ? 1 : 0.5 }}
-            onClick={() => canSave && onSave({ ...form, id: form.id || uid() })}><Save size={13} /> Save</button>
+            onClick={() => canSave && onSave({ ...form, aliases: parseAliases(aliasText), id: form.id || uid() })}><Save size={13} /> Save</button>
         </div>
       </div>
     </Modal>
@@ -2379,6 +2397,14 @@ export default function App() {
   const [openPlanRequest, setOpenPlanRequest] = useState(null);
   const [showImport, setShowImport] = useState(false);
   const [growthPreset, setGrowthPreset] = useState(null);
+  const [toasts, setToasts] = useState([]);
+
+  const dismissToast = useCallback((id) => setToasts((prev) => prev.filter((t) => t.id !== id)), []);
+  const notify = useCallback((message, tone = "info") => {
+    const id = uid();
+    setToasts((prev) => [...prev.slice(-3), { id, message, tone }]);
+    setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), tone === "error" ? 6000 : 3500);
+  }, []);
 
   const openGrowthFor = useCallback((memberId) => { setGrowthPreset(memberId); setShowLogGrowth(true); }, []);
 
@@ -2461,45 +2487,84 @@ export default function App() {
     if (error) {
       console.error("Failed to save settings:", error);
       setConfig(prev);
-      window.alert(`Couldn't save settings: ${error.message}`);
+      notify(`Couldn't save settings: ${error.message}`, "error");
+    } else {
+      notify("Alliance settings saved.", "ok");
     }
-  }, [config]);
+  }, [config, notify]);
 
   const saveMember = useCallback(async (m) => {
     if (memberModal) {
-      await supabase.from("members").update(memberToRow(m)).eq("id", m.id);
-      setMembers((prev) => prev.map((x) => x.id === m.id ? { ...x, ...m } : x));
+      const { data, error } = await supabase.from("members").update(memberToRow(m)).eq("id", m.id).select().single();
+      if (error) {
+        console.error("Failed to update member:", error);
+        notify(`Couldn't save member: ${error.message}`, "error");
+        return;
+      }
+      const saved = data ? rowToMember(data) : m;
+      setMembers((prev) => prev.map((x) => x.id === m.id ? { ...x, ...saved } : x));
+      notify(`Saved ${saved.name}.`, "ok");
     } else {
       const { data, error } = await supabase.from("members").insert(memberToRow(m)).select().single();
-      if (!error && data) setMembers((prev) => [...prev, rowToMember(data)]);
+      if (error || !data) {
+        console.error("Failed to add member:", error);
+        notify(`Couldn't add member: ${error?.message || "unknown error"}`, "error");
+        return;
+      }
+      setMembers((prev) => [...prev, rowToMember(data)]);
+      notify(`Added ${data.name}.`, "ok");
     }
     setMemberModal(null); setShowAddMember(false);
-  }, [memberModal]);
+  }, [memberModal, notify]);
 
   const deleteMember = useCallback(async (id) => {
-    await supabase.from("members").delete().eq("id", id); // cascades to growth + participation
+    const { error } = await supabase.from("members").delete().eq("id", id); // cascades to growth + participation
+    if (error) {
+      console.error("Failed to delete member:", error);
+      notify(`Couldn't delete member: ${error.message}`, "error");
+      return;
+    }
     setMembers((prev) => prev.filter((m) => m.id !== id));
     setGrowth((prev) => prev.filter((g) => g.memberId !== id));
     setParticipation((prev) => prev.filter((p) => p.memberId !== id));
     setMemberModal(null);
-  }, []);
+    notify("Member deleted.", "ok");
+  }, [notify]);
 
   const reactivateMember = useCallback(async (m) => {
-    await supabase.from("members").update({ status: "active", left_date: null }).eq("id", m.id);
+    const { error } = await supabase.from("members").update({ status: "active", left_date: null }).eq("id", m.id);
+    if (error) {
+      console.error("Failed to reactivate member:", error);
+      notify(`Couldn't reactivate ${m.name}: ${error.message}`, "error");
+      return;
+    }
     setMembers((prev) => prev.map((x) => x.id === m.id ? { ...x, status: "active", leftDate: "" } : x));
-  }, []);
+    notify(`Reactivated ${m.name}.`, "ok");
+  }, [notify]);
 
   const bulkMarkLeft = useCallback(async (ids, leftDate) => {
-    await supabase.from("members").update({ status: "left", left_date: leftDate }).in("id", ids);
+    const { error } = await supabase.from("members").update({ status: "left", left_date: leftDate }).in("id", ids);
+    if (error) {
+      console.error("Failed to mark members as left:", error);
+      notify(`Couldn't mark members as left: ${error.message}`, "error");
+      return;
+    }
     setMembers((prev) => prev.map((m) => ids.includes(m.id) ? { ...m, status: "left", leftDate } : m));
-  }, []);
+    notify(`Marked ${ids.length} member${ids.length !== 1 ? "s" : ""} as left.`, "ok");
+  }, [notify]);
 
   const saveGrowth = useCallback(async (profile) => {
     const { data, error } = await supabase.from("growth").upsert(growthToRow(profile), { onConflict: "member_id" }).select().single();
-    const saved = !error && data ? rowToGrowth(data) : profile;
+    if (error) {
+      console.error("Failed to save player data:", error);
+      notify(`Couldn't save player data: ${error.message}`, "error");
+      return;
+    }
+    const saved = data ? rowToGrowth(data) : profile;
     setGrowth((prev) => prev.some((g) => g.memberId === saved.memberId) ? prev.map((g) => g.memberId === saved.memberId ? saved : g) : [...prev, saved]);
     setShowLogGrowth(false);
-  }, []);
+    notify("Player data saved.", "ok");
+  }, [notify]);
 
   const applyTrackerImport = useCallback(async (plan) => {
     try {
@@ -2522,42 +2587,69 @@ export default function App() {
 
   const addEvent = useCallback(async (ev) => {
     const { data, error } = await supabase.from("events").insert(eventToRow(ev)).select().single();
-    if (!error && data) setEvents((prev) => [rowToEvent(data), ...prev]);
+    if (error || !data) {
+      console.error("Failed to create event:", error);
+      notify(`Couldn't create event: ${error?.message || "unknown error"}`, "error");
+      return;
+    }
+    setEvents((prev) => [rowToEvent(data), ...prev]);
     setShowAddEvent(false);
-  }, []);
+    notify(`Created event "${data.name}".`, "ok");
+  }, [notify]);
 
   const deleteEvent = useCallback(async (id) => {
-    await supabase.from("events").delete().eq("id", id); // cascades to participation rows
+    const { error } = await supabase.from("events").delete().eq("id", id); // cascades to participation rows
+    if (error) {
+      console.error("Failed to delete event:", error);
+      notify(`Couldn't delete event: ${error.message}`, "error");
+      return;
+    }
     setEvents((prev) => prev.filter((e) => e.id !== id));
     setParticipation((prev) => prev.filter((p) => p.eventId !== id));
     setOpenEvent(null);
-  }, []);
+    notify("Event deleted.", "ok");
+  }, [notify]);
 
   const linkEventToPlan = useCallback(async (eventId, linkedType, planId) => {
     const { error } = await supabase.from("events").update({ linked_type: linkedType, linked_id: planId }).eq("id", eventId);
-    if (error) { window.alert(`Plan created, but linking it to the event failed: ${error.message}`); return; }
+    if (error) { notify(`Plan created, but linking it to the event failed: ${error.message}`, "error"); return; }
     setEvents((prev) => prev.map((e) => e.id === eventId ? { ...e, linkedType, linkedId: planId } : e));
-  }, []);
+  }, [notify]);
 
   const createCanyonAssignment = useCallback(async (a, eventId) => {
     const { data, error } = await supabase.from("canyon_assignments").insert(canyonToRow(a)).select().single();
-    if (error || !data) { if (error) window.alert(`Couldn't create plan: ${error.message}`); return null; }
+    if (error || !data) { notify(`Couldn't create plan: ${error?.message || "unknown error"}`, "error"); return null; }
     const saved = rowToCanyon(data);
     setCanyonAssignments((prev) => [saved, ...prev]);
     if (eventId) await linkEventToPlan(eventId, "canyon", saved.id);
+    notify(`Created "${saved.name}".`, "ok");
     return saved;
-  }, [linkEventToPlan]);
+  }, [linkEventToPlan, notify]);
 
   const changeCanyonSeats = useCallback(async (id, seats) => {
-    setCanyonAssignments((prev) => prev.map((a) => a.id === id ? { ...a, seats } : a)); // optimistic
+    let prevSeats = null;
+    setCanyonAssignments((prev) => prev.map((a) => {
+      if (a.id === id) { prevSeats = a.seats; return { ...a, seats }; }
+      return a;
+    })); // optimistic
     const { error } = await supabase.from("canyon_assignments").update({ seats }).eq("id", id);
-    if (error) window.alert(`Couldn't save seat change: ${error.message}`);
-  }, []);
+    if (error) {
+      console.error("Failed to save canyon seat change:", error);
+      if (prevSeats !== null) setCanyonAssignments((prev) => prev.map((a) => a.id === id ? { ...a, seats: prevSeats } : a));
+      notify(`Couldn't save seat change: ${error.message}`, "error");
+    }
+  }, [notify]);
 
   const deleteCanyonAssignment = useCallback(async (id) => {
-    await supabase.from("canyon_assignments").delete().eq("id", id);
+    const { error } = await supabase.from("canyon_assignments").delete().eq("id", id);
+    if (error) {
+      console.error("Failed to delete canyon plan:", error);
+      notify(`Couldn't delete plan: ${error.message}`, "error");
+      return;
+    }
     setCanyonAssignments((prev) => prev.filter((a) => a.id !== id));
-  }, []);
+    notify("Plan deleted.", "ok");
+  }, [notify]);
 
   const exportCanyonAssignment = useCallback(async (assignment) => {
     try {
@@ -2606,18 +2698,19 @@ export default function App() {
       URL.revokeObjectURL(url);
     } catch (err) {
       console.error("Canyon export failed:", err);
-      window.alert(`Couldn't export: ${err.message}`);
+      notify(`Couldn't export Canyon plan: ${err.message}`, "error");
     }
-  }, [members]);
+  }, [members, notify]);
 
   const createFoundryAssignment = useCallback(async (a, eventId) => {
     const { data, error } = await supabase.from("foundry_assignments").insert(foundryToRow(a)).select().single();
-    if (error || !data) { if (error) window.alert(`Couldn't create plan: ${error.message}`); return null; }
+    if (error || !data) { notify(`Couldn't create plan: ${error?.message || "unknown error"}`, "error"); return null; }
     const saved = rowToFoundry(data);
     setFoundryAssignments((prev) => [saved, ...prev]);
     if (eventId) await linkEventToPlan(eventId, "foundry", saved.id);
+    notify(`Created "${saved.name}".`, "ok");
     return saved;
-  }, [linkEventToPlan]);
+  }, [linkEventToPlan, notify]);
 
   // Event-first: build a plan from an event (linked automatically) and jump straight into it.
   const createPlanFromEvent = useCallback(async (event, legion) => {
@@ -2631,15 +2724,29 @@ export default function App() {
   const openPlan = useCallback((type, id) => { setOpenEvent(null); setTab("assignments"); setOpenPlanRequest({ type, id }); }, []);
 
   const changeFoundrySeats = useCallback(async (id, seats) => {
-    setFoundryAssignments((prev) => prev.map((a) => a.id === id ? { ...a, seats } : a));
+    let prevSeats = null;
+    setFoundryAssignments((prev) => prev.map((a) => {
+      if (a.id === id) { prevSeats = a.seats; return { ...a, seats }; }
+      return a;
+    }));
     const { error } = await supabase.from("foundry_assignments").update({ seats }).eq("id", id);
-    if (error) window.alert(`Couldn't save seat change: ${error.message}`);
-  }, []);
+    if (error) {
+      console.error("Failed to save foundry seat change:", error);
+      if (prevSeats !== null) setFoundryAssignments((prev) => prev.map((a) => a.id === id ? { ...a, seats: prevSeats } : a));
+      notify(`Couldn't save seat change: ${error.message}`, "error");
+    }
+  }, [notify]);
 
   const deleteFoundryAssignment = useCallback(async (id) => {
-    await supabase.from("foundry_assignments").delete().eq("id", id);
+    const { error } = await supabase.from("foundry_assignments").delete().eq("id", id);
+    if (error) {
+      console.error("Failed to delete foundry plan:", error);
+      notify(`Couldn't delete plan: ${error.message}`, "error");
+      return;
+    }
     setFoundryAssignments((prev) => prev.filter((a) => a.id !== id));
-  }, []);
+    notify("Plan deleted.", "ok");
+  }, [notify]);
 
   const exportFoundryAssignment = useCallback(async (assignment) => {
     try {
@@ -2688,26 +2795,41 @@ export default function App() {
       URL.revokeObjectURL(url);
     } catch (err) {
       console.error("Foundry export failed:", err);
-      window.alert(`Couldn't export: ${err.message}`);
+      notify(`Couldn't export Foundry plan: ${err.message}`, "error");
     }
-  }, [members]);
+  }, [members, notify]);
 
   const createCustomAssignment = useCallback(async (a) => {
     const { data, error } = await supabase.from("custom_assignments").insert(customToRow(a)).select().single();
-    if (!error && data) setCustomAssignments((prev) => [rowToCustom(data), ...prev]);
-    else if (error) window.alert(`Couldn't create plan: ${error.message}`);
-  }, []);
+    if (error || !data) { notify(`Couldn't create plan: ${error?.message || "unknown error"}`, "error"); return; }
+    setCustomAssignments((prev) => [rowToCustom(data), ...prev]);
+    notify(`Created "${data.name}".`, "ok");
+  }, [notify]);
 
   const changeCustomTeams = useCallback(async (id, teams) => {
-    setCustomAssignments((prev) => prev.map((a) => a.id === id ? { ...a, teams } : a));
+    let prevTeams = null;
+    setCustomAssignments((prev) => prev.map((a) => {
+      if (a.id === id) { prevTeams = a.teams; return { ...a, teams }; }
+      return a;
+    }));
     const { error } = await supabase.from("custom_assignments").update({ teams }).eq("id", id);
-    if (error) window.alert(`Couldn't save: ${error.message}`);
-  }, []);
+    if (error) {
+      console.error("Failed to save custom teams:", error);
+      if (prevTeams !== null) setCustomAssignments((prev) => prev.map((a) => a.id === id ? { ...a, teams: prevTeams } : a));
+      notify(`Couldn't save team change: ${error.message}`, "error");
+    }
+  }, [notify]);
 
   const deleteCustomAssignment = useCallback(async (id) => {
-    await supabase.from("custom_assignments").delete().eq("id", id);
+    const { error } = await supabase.from("custom_assignments").delete().eq("id", id);
+    if (error) {
+      console.error("Failed to delete custom plan:", error);
+      notify(`Couldn't delete plan: ${error.message}`, "error");
+      return;
+    }
     setCustomAssignments((prev) => prev.filter((a) => a.id !== id));
-  }, []);
+    notify("Plan deleted.", "ok");
+  }, [notify]);
 
   const exportCustomAssignment = useCallback((assignment) => {
     const rows = [];
@@ -2730,9 +2852,14 @@ export default function App() {
     const existing = participation.find((p) => p.eventId === eventId && p.memberId === memberId);
     const merged = existing ? { ...existing, ...patch } : { eventId, memberId, signedUp: false, attended: false, durationStatus: "full", role: "joiner", score: "", note: "", ...patch };
     const { data, error } = await supabase.from("participation").upsert(partToRow(merged), { onConflict: "event_id,member_id" }).select().single();
-    const saved = !error && data ? rowToPart(data) : merged;
+    if (error) {
+      console.error("Failed to save participation:", error);
+      notify(`Couldn't save attendance update: ${error.message}`, "error");
+      return;
+    }
+    const saved = data ? rowToPart(data) : merged;
     setParticipation((prev) => existing ? prev.map((p) => p === existing ? saved : p) : [...prev, saved]);
-  }, [participation]);
+  }, [participation, notify]);
   const toggleSignUp = useCallback((eventId, memberId, v) => upsertParticipation(eventId, memberId, { signedUp: v }), [upsertParticipation]);
   const toggleAttend = useCallback((eventId, memberId, v) => upsertParticipation(eventId, memberId, { attended: v, durationStatus: v ? undefined : "full" }), [upsertParticipation]);
   const setDuration = useCallback((eventId, memberId, status) => upsertParticipation(eventId, memberId, { durationStatus: status }), [upsertParticipation]);
@@ -2867,57 +2994,131 @@ export default function App() {
   }, [members, growth, events, participation, config]);
 
   const exportBackup = useCallback(() => {
-    const payload = { config, members, growth, events, participation, exportedAt: new Date().toISOString(), version: 1 };
+    const payload = {
+      config,
+      members,
+      growth,
+      events,
+      participation,
+      canyonAssignments,
+      foundryAssignments,
+      customAssignments,
+      exportedAt: new Date().toISOString(),
+      version: 2,
+    };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url; a.download = `${(config.allianceName || "alliance").replace(/[^a-z0-9]+/gi, "-")}-backup.json`;
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     URL.revokeObjectURL(url);
-  }, [config, members, growth, events, participation]);
+    notify("Full JSON backup downloaded.", "ok");
+  }, [config, members, growth, events, participation, canyonAssignments, foundryAssignments, customAssignments, notify]);
 
   const importBackup = useCallback(async (file) => {
     const text = await file.text();
     const data = JSON.parse(text);
     if (!data || !Array.isArray(data.members)) throw new Error("Invalid backup file");
-    const oldMembers = data.members || [], oldGrowth = data.growth || [], oldEvents = data.events || [], oldPart = data.participation || [];
+    const oldMembers = data.members || [];
+    const oldGrowth = data.growth || [];
+    const oldEvents = data.events || [];
+    const oldPart = data.participation || [];
+    const oldCanyon = data.canyonAssignments || [];
+    const oldFoundry = data.foundryAssignments || [];
+    const oldCustom = data.customAssignments || [];
     const cfg = data.config || config;
 
-    // Wipe existing data (participation/growth first, they reference members & events).
-    await supabase.from("participation").delete().not("id", "is", null);
-    await supabase.from("growth").delete().not("member_id", "is", null);
-    await supabase.from("events").delete().not("id", "is", null);
-    await supabase.from("members").delete().not("id", "is", null);
+    const remapSeatMap = (seats, memberMap) => {
+      const next = {};
+      Object.entries(seats || {}).forEach(([k, arr]) => {
+        next[k] = Array.isArray(arr) ? arr.map((v) => (v && memberMap[v] ? memberMap[v] : v)) : arr;
+      });
+      return next;
+    };
 
-    // Re-insert members and events one at a time so we can map their old
-    // (Claude-artifact-generated) string ids to fresh Postgres UUIDs.
-    const memberIdMap = {}, eventIdMap = {};
+    // Wipe existing data (participation/growth first, they reference members & events).
+    for (const [table, col] of [
+      ["participation", "id"],
+      ["growth", "member_id"],
+      ["events", "id"],
+      ["canyon_assignments", "id"],
+      ["foundry_assignments", "id"],
+      ["custom_assignments", "id"],
+      ["members", "id"],
+    ]) {
+      const { error } = await supabase.from(table).delete().not(col, "is", null);
+      if (error) throw new Error(`Failed clearing ${table}: ${error.message}`);
+    }
+
+    // Re-insert members first so every downstream table gets remapped to fresh Postgres UUIDs.
+    const memberIdMap = {}, canyonIdMap = {}, foundryIdMap = {}, eventIdMap = {};
     for (const m of oldMembers) {
-      const { data: row } = await supabase.from("members").insert(memberToRow(m)).select().single();
-      if (row) memberIdMap[m.id] = row.id;
+      const { data: row, error } = await supabase.from("members").insert(memberToRow(m)).select().single();
+      if (error || !row) throw new Error(`Failed restoring member "${m.name || ""}": ${error?.message || "unknown error"}`);
+      memberIdMap[m.id] = row.id;
+    }
+    for (const c of oldCanyon) {
+      const remapped = { ...c, seats: remapSeatMap(c.seats, memberIdMap) };
+      const { data: row, error } = await supabase.from("canyon_assignments").insert(canyonToRow(remapped)).select().single();
+      if (error || !row) throw new Error(`Failed restoring canyon plan "${c.name || ""}": ${error?.message || "unknown error"}`);
+      canyonIdMap[c.id] = row.id;
+    }
+    for (const f of oldFoundry) {
+      const remapped = { ...f, seats: remapSeatMap(f.seats, memberIdMap) };
+      const { data: row, error } = await supabase.from("foundry_assignments").insert(foundryToRow(remapped)).select().single();
+      if (error || !row) throw new Error(`Failed restoring foundry plan "${f.name || ""}": ${error?.message || "unknown error"}`);
+      foundryIdMap[f.id] = row.id;
+    }
+    for (const cu of oldCustom) {
+      const remappedTeams = (cu.teams || []).map((t) => ({
+        ...t,
+        rallyLeadId: t.rallyLeadId && memberIdMap[t.rallyLeadId] ? memberIdMap[t.rallyLeadId] : (t.rallyLeadId || ""),
+        memberIds: (t.memberIds || []).map((id) => memberIdMap[id] || id),
+      }));
+      const { error } = await supabase.from("custom_assignments").insert(customToRow({ ...cu, teams: remappedTeams }));
+      if (error) throw new Error(`Failed restoring custom plan "${cu.name || ""}": ${error.message}`);
     }
     for (const e of oldEvents) {
-      const { data: row } = await supabase.from("events").insert(eventToRow(e)).select().single();
-      if (row) eventIdMap[e.id] = row.id;
+      let nextLinkedId = null;
+      if (e.linkedType === "canyon" && e.linkedId) nextLinkedId = canyonIdMap[e.linkedId] || null;
+      else if (e.linkedType === "foundry" && e.linkedId) nextLinkedId = foundryIdMap[e.linkedId] || null;
+      const nextLinkedType = nextLinkedId ? e.linkedType : "";
+      const { data: row, error } = await supabase.from("events").insert(eventToRow({ ...e, linkedType: nextLinkedType, linkedId: nextLinkedId || "" })).select().single();
+      if (error || !row) throw new Error(`Failed restoring event "${e.name || ""}": ${error?.message || "unknown error"}`);
+      eventIdMap[e.id] = row.id;
     }
     for (const g of oldGrowth) {
       const newMemberId = memberIdMap[g.memberId];
       if (!newMemberId) continue;
-      await supabase.from("growth").insert(growthToRow({ ...g, memberId: newMemberId }));
+      const { error } = await supabase.from("growth").insert(growthPayload({ ...g, memberId: newMemberId }));
+      if (error) throw new Error(`Failed restoring growth data: ${error.message}`);
     }
     for (const p of oldPart) {
       const newEventId = eventIdMap[p.eventId], newMemberId = memberIdMap[p.memberId];
       if (!newEventId || !newMemberId) continue;
-      await supabase.from("participation").insert(partToRow({ ...p, eventId: newEventId, memberId: newMemberId }));
+      const { error } = await supabase.from("participation").insert(partToRow({ ...p, eventId: newEventId, memberId: newMemberId }));
+      if (error) throw new Error(`Failed restoring participation: ${error.message}`);
     }
-    await supabase.from("settings").update({
-      alliance_name: cfg.allianceName, leader_name: cfg.leaderName,
-      inactivity_days: cfg.inactivityDays, leaver_retention_days: cfg.leaverRetentionDays,
+    const { error: cfgErr } = await supabase.from("settings").update({
+      alliance_name: cfg.allianceName,
+      leader_name: cfg.leaderName,
+      inactivity_days: cfg.inactivityDays,
+      leaver_retention_days: cfg.leaverRetentionDays,
+      rank_labels: cfg.rankLabels || {},
     }).eq("id", 1);
+    if (cfgErr) throw new Error(`Failed restoring settings: ${cfgErr.message}`);
 
     const fresh = await fetchAllData();
-    setConfig(fresh.config); setMembers(fresh.members); setGrowth(fresh.growth); setEvents(fresh.events); setParticipation(fresh.participation);
-  }, [config]);
+    setConfig(fresh.config);
+    setMembers(fresh.members);
+    setGrowth(fresh.growth);
+    setEvents(fresh.events);
+    setParticipation(fresh.participation);
+    setCanyonAssignments(fresh.canyonAssignments);
+    setFoundryAssignments(fresh.foundryAssignments);
+    setCustomAssignments(fresh.customAssignments);
+    notify("Backup restored cleanly.", "ok");
+  }, [config, notify]);
 
   if (session === undefined) {
     return <div className="wsc" style={{ alignItems: "center", justifyContent: "center", minHeight: 300 }}><style>{STYLE}</style><div style={{ color: "var(--steel)", fontSize: 14 }}>Loading…</div></div>;
@@ -2983,6 +3184,16 @@ export default function App() {
       {showLogGrowth && <LogGrowthModal members={roster} profiles={growth} initialMemberId={growthPreset} onClose={() => { setShowLogGrowth(false); setGrowthPreset(null); }} onSave={saveGrowth} />}
       {showAddEvent && <EventModal onClose={() => setShowAddEvent(false)} onSave={addEvent} canyonAssignments={canyonAssignments} foundryAssignments={foundryAssignments} />}
       {openEvent && <EventDetail event={events.find((e) => e.id === openEvent.id) || openEvent} members={members} participation={participation} canyonAssignments={canyonAssignments} foundryAssignments={foundryAssignments} onClose={() => setOpenEvent(null)} onDelete={deleteEvent} onToggleSignUp={toggleSignUp} onToggleAttend={toggleAttend} onSetDuration={setDuration} onScore={setScore} onNote={setNote} onSetRole={setRole} onImportFromPlan={importFromPlan} onCreatePlan={createPlanFromEvent} onOpenPlan={openPlan} />}
+      {toasts.length > 0 && (
+        <div className="wsc-toast-wrap" role="status" aria-live="polite">
+          {toasts.map((t) => (
+            <div key={t.id} className={`wsc-toast ${t.tone === "error" ? "wsc-toast-err" : t.tone === "ok" ? "wsc-toast-ok" : ""}`} onClick={() => dismissToast(t.id)}>
+              <span>{t.message}</span>
+              <X size={13} color="var(--steel-dim)" />
+            </div>
+          ))}
+        </div>
+      )}
     </div>
     </LabyrinthContext.Provider>
     </ReliabilityContext.Provider>
