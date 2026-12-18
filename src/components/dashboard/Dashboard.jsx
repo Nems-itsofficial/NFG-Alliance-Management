@@ -179,7 +179,7 @@ export function T12SkillCard({ members, growth }) {
   );
 }
 
-export function Dashboard({ members, growth, events, participation, reliability }) {
+export function Dashboard({ members, growth, events, participation, reliability, onOpenEvent }) {
   const activeMembers = members.filter((m) => m.status !== "left");
   const leaverCount = members.length - activeMembers.length;
   const [view, setView] = useState("flagged");
@@ -459,7 +459,7 @@ export function Dashboard({ members, growth, events, participation, reliability 
               </thead>
               <tbody>
                 {recentEvents.map(({ ev, signed, attended, rate }) => (
-                  <tr key={ev.id}>
+                  <tr key={ev.id} style={{ cursor: onOpenEvent ? "pointer" : undefined }} onClick={() => onOpenEvent && onOpenEvent(ev)}>
                     <td style={{ color: "var(--steel)" }}>{fmtDate(ev.date)}</td>
                     <td style={{ fontWeight: 600 }}>
                       {ev.name}

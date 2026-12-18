@@ -10,6 +10,7 @@ import {
 } from "./constants.js";
 import { fmtPower, formatTenure, splitRoles, todayStr, usesRoles } from "./formatters.js";
 import { attendedEventIds, breakdownParts, computeReliability, isEventFinal } from "./reliability.js";
+import { formatSeatDisplay, getPairedSub } from "./seats.js";
 
 // Strip illegal XML 1.0 control chars and escape XML entities so Unicode game names never corrupt .xlsx XML.
 export const escapeXml = (s) =>
@@ -60,7 +61,8 @@ function downloadBlob(blob, filename) {
   URL.revokeObjectURL(url);
 }
 
-function injectTemplateCell(xml, cellRef, displayName) {
+// Writes inline string while preserving the exact template cell style `s="..."`.
+export function injectTemplateCell(xml, cellRef, displayName) {
   const nameXml = `<is><t xml:space="preserve">${escapeXml(displayName)}</t></is>`;
   const replaceWith = (attrs) => {
     const styleMatch = attrs.match(/s="(\d+)"/);
@@ -70,6 +72,18 @@ function injectTemplateCell(xml, cellRef, displayName) {
   const selfClose = new RegExp(`<c r="${cellRef}"([^>]*)/>`);
   const withBody = new RegExp(`<c r="${cellRef}"([^>]*)>.*?</c>`);
   if (selfClose.test(xml)) return xml.replace(selfClose, (_, attrs) => replaceWith(attrs));
+  if (withBody.test(xml)) return xml.replace(withBody, (_, attrs) => replaceWith(attrs));
+  return xml;
+}
+
+// Clears cell content while preserving the exact template cell style `s="..."`.
+export function clearTemplateCell(xml, cellRef) {
+  const replaceWith = (attrs) => {
+    const styleMatch = attrs.match(/s="(\d+)"/);
+    const s = styleMatch ? ` s="${styleMatch[1]}"` : "";
+    return `<c r="${cellRef}"${s}/>`;
+  };
+  const withBody = new RegExp(`<c r="${cellRef}"([^>]*)>.*?</c>`);
   if (withBody.test(xml)) return xml.replace(withBody, (_, attrs) => replaceWith(attrs));
   return xml;
 }
@@ -140,7 +154,7 @@ export async function exportFullExcel({
     Notes: m.notes || "",
   }));
 
-  // 2. Player Data (all active members + any former members who have growth rows)
+  // 2. Player Data
   const growthMemberIds = new Set(growth.map((g) => g.memberId));
   const playerDataMembers = sortedMembers.filter(
     (m) => m.status !== "left" || growthMemberIds.has(m.id)
@@ -244,16 +258,15 @@ export async function exportFullExcel({
     CANYON_TEAMS.forEach((team) => {
       const arr = seats[team.key] || [];
       for (let i = 0; i < team.seats; i++) {
-        const seatVal = arr[i];
-        if (!seatVal) continue;
-        const m = memberById[seatVal];
+        const display = formatSeatDisplay(arr[i], getPairedSub(seats, team.key, i), memberById);
+        if (!display) continue;
+        const m = memberById[arr[i]];
         canyonRows.push({
           Plan: plan.name,
           Date: plan.date || "",
           Team: team.label,
           Seat: i + 1,
-          Player: m ? m.name : seatVal,
-          Power: m && growthById[m.id]?.power ? fmtPower(growthById[m.id].power) : "",
+          Player: display,
           "Labyrinth Rank": m && labyrinthRanks[m.id] ? `#${labyrinthRanks[m.id].rank}` : "",
         });
       }
@@ -267,17 +280,16 @@ export async function exportFullExcel({
     FOUNDRY_BUILDINGS.forEach((b) => {
       const arr = seats[b.key] || [];
       for (let i = 0; i < b.seats; i++) {
-        const seatVal = arr[i];
-        if (!seatVal) continue;
-        const m = memberById[seatVal];
+        const display = formatSeatDisplay(arr[i], getPairedSub(seats, b.key, i), memberById);
+        if (!display) continue;
+        const m = memberById[arr[i]];
         foundryRows.push({
           Plan: plan.name,
           Date: plan.date || "",
           Legion: plan.legion || "LG1",
           Building: b.label,
           Seat: i + 1,
-          Player: m ? m.name : seatVal,
-          Power: m && growthById[m.id]?.power ? fmtPower(growthById[m.id].power) : "",
+          Player: display,
           "Labyrinth Rank": m && labyrinthRanks[m.id] ? `#${labyrinthRanks[m.id].rank}` : "",
         });
       }
@@ -311,8 +323,8 @@ export async function exportFullExcel({
   XLSX.utils.book_append_sheet(wb, sheetFromObjects(XLSX, growthRows, ["Member", "Rank", "Status", "Power", "Furnace Level", "Labyrinth Score", "Labyrinth Rank"]), "Player Data");
   XLSX.utils.book_append_sheet(wb, sheetFromObjects(XLSX, eventRows, ["Date", "Type", "Name", "Session", "Mode", "Linked Plan", "Signed Up", "Attended", "Show-up Rate %"]), "Events");
   XLSX.utils.book_append_sheet(wb, sheetFromObjects(XLSX, partRows, ["Date", "Event", "Session", "Member", "Signed Up", "Attended", "Role", "Duration", "Score", "Notes"]), "Participation");
-  XLSX.utils.book_append_sheet(wb, sheetFromObjects(XLSX, canyonRows, ["Plan", "Date", "Team", "Seat", "Player", "Power", "Labyrinth Rank"]), "Canyon Plans");
-  XLSX.utils.book_append_sheet(wb, sheetFromObjects(XLSX, foundryRows, ["Plan", "Date", "Legion", "Building", "Seat", "Player", "Power", "Labyrinth Rank"]), "Foundry Plans");
+  XLSX.utils.book_append_sheet(wb, sheetFromObjects(XLSX, canyonRows, ["Plan", "Date", "Team", "Seat", "Player", "Labyrinth Rank"]), "Canyon Plans");
+  XLSX.utils.book_append_sheet(wb, sheetFromObjects(XLSX, foundryRows, ["Plan", "Date", "Legion", "Building", "Seat", "Player", "Labyrinth Rank"]), "Foundry Plans");
   XLSX.utils.book_append_sheet(wb, sheetFromObjects(XLSX, customRows, ["Plan", "Date", "Team", "Rally Lead", "Rally Heroes / Ratio", "Joiner Heroes / Ratio", "Members"]), "Custom Plans");
 
   XLSX.writeFile(wb, `${(config.allianceName || "alliance").replace(/[^a-z0-9]+/gi, "-")}-export-${today}.xlsx`);
@@ -362,14 +374,12 @@ export async function exportSummaryExcel({
       )
     : 0;
 
-  // Rank distribution R5 -> R1
   const rankDistRows = RANKS_DESC.map((r) => [
     r,
     config.rankLabels?.[r] || "",
     activeMembers.filter((m) => m.rank === r).length,
   ]);
 
-  // Custom roles
   const roleCounts = {};
   activeMembers.forEach((m) => {
     splitRoles(m.customRole).forEach((r) => {
@@ -378,7 +388,6 @@ export async function exportSummaryExcel({
   });
   const roleRows = Object.entries(roleCounts).sort((a, b) => b[1] - a[1]);
 
-  // Top 10 Labyrinth Ranks
   const topLabyrinth = activeMembers
     .filter((m) => labyrinthRanks[m.id])
     .sort((a, b) => labyrinthRanks[a.id].rank - labyrinthRanks[b.id].rank)
@@ -391,7 +400,6 @@ export async function exportSummaryExcel({
       growthByMember[m.id]?.power ? fmtPower(growthByMember[m.id].power) : "—",
     ]);
 
-  // Attendance & Reliability
   const rel = computeReliability(participation, events, today);
   const nameOf = (id) => members.find((m) => m.id === id)?.name || id;
   const topAttendees = Object.entries(rel)
@@ -413,7 +421,6 @@ export async function exportSummaryExcel({
       r.recent.lastNote || "—",
     ]);
 
-  // Endgame FC1-FC10 breakdown
   const fcBuckets = ["Below FC", ...FC_TROOP_LEVELS.filter(Boolean)];
   const fcRows = fcBuckets.map((label) => {
     const row = [label, 0, 0, 0];
@@ -427,7 +434,6 @@ export async function exportSummaryExcel({
     return row;
   });
 
-  // T12 Skill Progress
   const t12Rows = CLASSES.map((c) => {
     const counts = [0, 0, 0, 0];
     activeMembers.forEach((m) => {
@@ -437,7 +443,6 @@ export async function exportSummaryExcel({
     return [c.label, counts[0], counts[1], counts[2], counts[3], counts.reduce((a, b) => a + b, 0)];
   });
 
-  // Recent events
   const recentEvents = [...events]
     .filter((e) => isEventFinal(e, today, exportFinalSet))
     .sort((a, b) => b.date.localeCompare(a.date))
@@ -501,6 +506,10 @@ export async function exportSummaryExcel({
   XLSX.writeFile(wb, `${(config.allianceName || "alliance").replace(/[^a-z0-9]+/gi, "-")}-summary-${today}.xlsx`);
 }
 
+/**
+ * Exports Canyon Clash lineup into NFG_Canyon_Template.xlsx.
+ * Preserves hidden column D, merges, fills, borders, and all 3 embedded map images pixel-for-pixel.
+ */
 export async function exportCanyonTemplate(assignment, members) {
   const { default: JSZip } = await import("jszip");
   const res = await fetch("templates/NFG_Canyon_Template.xlsx");
@@ -511,15 +520,18 @@ export async function exportCanyonTemplate(assignment, members) {
   if (!sheetFile) throw new Error("Unexpected template structure — sheet1.xml not found");
   let sheetXml = await sheetFile.async("string");
 
+  const memberById = {};
+  members.forEach((m) => {
+    memberById[m.id] = m;
+  });
   const seats = assignment.seats || {};
+
   for (const team of CANYON_TEAMS) {
-    const arr = seats[team.key] || [];
+    const arr = Array.isArray(seats[team.key]) ? seats[team.key] : [];
     for (let i = 0; i < team.seats; i++) {
-      const seatValue = arr[i];
-      if (!seatValue) continue;
-      const member = members.find((m) => m.id === seatValue);
-      const displayName = member ? member.name : seatValue;
-      sheetXml = injectTemplateCell(sheetXml, `C${team.startRow + i}`, displayName);
+      const cellRef = `C${team.startRow + i}`;
+      const display = formatSeatDisplay(arr[i], getPairedSub(seats, team.key, i), memberById);
+      sheetXml = display ? injectTemplateCell(sheetXml, cellRef, display) : clearTemplateCell(sheetXml, cellRef);
     }
   }
 
@@ -532,26 +544,54 @@ export async function exportCanyonTemplate(assignment, members) {
   downloadBlob(blob, `${(assignment.name || "canyon-clash").replace(/[^a-z0-9]+/gi, "-")}.xlsx`);
 }
 
+/**
+ * Exports Foundry Battle lineup into single-sheet Foundry_Template.xlsx.
+ * Stamps J1 and sheet tab with the plan's legion (LG1 / LG2) and preserves all fills, merges,
+ * troop composition footer, and embedded Foundry Map image pixel-for-pixel.
+ */
 export async function exportFoundryTemplate(assignment, members) {
   const { default: JSZip } = await import("jszip");
   const res = await fetch("templates/Foundry_Template.xlsx");
   if (!res.ok) throw new Error("Template not found at public/templates/Foundry_Template.xlsx");
   const buf = await res.arrayBuffer();
   const zip = await JSZip.loadAsync(buf);
-  const sheetPath = assignment.legion === "LG2" ? "xl/worksheets/sheet2.xml" : "xl/worksheets/sheet1.xml";
+  const sheetPath = "xl/worksheets/sheet1.xml";
   const file = zip.file(sheetPath);
   if (!file) throw new Error("Unexpected template structure");
   let xml = await file.async("string");
 
+  const legion = assignment.legion === "LG2" ? "LG2" : "LG1";
+  xml = injectTemplateCell(xml, "J1", `FOUNDRY ${legion}`);
+
+  // Update the single worksheet tab name cleanly to "Foundry LG1" / "Foundry LG2"
+  const wbFile = zip.file("xl/workbook.xml");
+  if (wbFile) {
+    const wbXml = await wbFile.async("string");
+    zip.file("xl/workbook.xml", wbXml.replace(/name="[^"]*"/, `name="Foundry ${legion}"`));
+  }
+
+  const memberById = {};
+  members.forEach((m) => {
+    memberById[m.id] = m;
+  });
   const seats = assignment.seats || {};
+
   for (const b of FOUNDRY_BUILDINGS) {
-    const arr = seats[b.key] || [];
+    const arr = Array.isArray(seats[b.key]) ? seats[b.key] : [];
+    const offensiveHasAnyFiller = b.key === "offensive" && arr.slice(1, b.seats).some(Boolean);
+
     for (let i = 0; i < b.seats; i++) {
-      const seatValue = arr[i];
-      if (!seatValue) continue;
-      const member = members.find((m) => m.id === seatValue);
-      const displayName = member ? member.name : seatValue;
-      xml = injectTemplateCell(xml, `${b.col}${b.startRow + i}`, displayName);
+      const cellRef = `${b.col}${b.startRow + i}`;
+      const display = formatSeatDisplay(arr[i], getPairedSub(seats, b.key, i), memberById);
+      if (display) {
+        xml = injectTemplateCell(xml, cellRef, display);
+      } else if (b.key === "castle" && i === 0 && b.blankDefault) {
+        xml = injectTemplateCell(xml, cellRef, b.blankDefault);
+      } else if (b.key === "offensive" && i === 1 && !offensiveHasAnyFiller && b.defaultFillersText) {
+        xml = injectTemplateCell(xml, cellRef, b.defaultFillersText);
+      } else {
+        xml = clearTemplateCell(xml, cellRef);
+      }
     }
   }
 
@@ -561,7 +601,7 @@ export async function exportFoundryTemplate(assignment, members) {
     compression: "DEFLATE",
     mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   });
-  downloadBlob(blob, `${(assignment.name || "foundry-battle").replace(/[^a-z0-9]+/gi, "-")}.xlsx`);
+  downloadBlob(blob, `${(assignment.name || `foundry-${legion.toLowerCase()}`).replace(/[^a-z0-9]+/gi, "-")}.xlsx`);
 }
 
 /**
@@ -578,10 +618,7 @@ export async function exportCustomExcel(assignment, members, growth, labyrinthRa
     powerById[g.memberId] = g.power;
   });
 
-  const rows = [
-    [assignment.name || "Custom Event Plan", assignment.date || ""],
-    [],
-  ];
+  const rows = [[assignment.name || "Custom Event Plan", assignment.date || ""], []];
 
   const teams = assignment.teams || [];
   if (teams.length === 0) {

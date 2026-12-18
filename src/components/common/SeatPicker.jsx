@@ -1,31 +1,61 @@
-import { useEffect, useRef, useState } from "react";
-import { X } from "lucide-react";
-import { fmtDate, fmtNum, fmtPower, matchesSearch } from "../../lib/formatters.js";
+import { useContext, useEffect, useRef, useState } from "react";
+import { UserPlus, X } from "lucide-react";
+import { fmtDate, fmtNum, fmtPower, matchesSearch, splitRoles } from "../../lib/formatters.js";
+import { LabyrinthContext } from "../../context/AppContexts.jsx";
 import { LabyrinthTag, MemberTrend, SeatTag } from "./UI.jsx";
 
-export function SeatPicker({ value, roster, usedIds, powerByMember, onSelect, pool }) {
+export function SeatPicker({
+  value,
+  roster,
+  usedIds,
+  powerByMember,
+  onSelect,
+  pool,
+  subValue,
+  onSelectSub,
+  phasesByMember,
+  preferSubs = false,
+  placeholder,
+}) {
+  const lab = useContext(LabyrinthContext);
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState(false);
   const [focused, setFocused] = useState(false);
   const [highlighted, setHighlighted] = useState(0);
+  const [pickingSub, setPickingSub] = useState(false);
   const itemRefs = useRef([]);
+
   const current = roster.find((m) => m.id === value) || null;
   const isFreeText = !!value && !current;
+  const subMember = subValue ? roster.find((m) => m.id === subValue) || null : null;
 
   const q = query.toLowerCase();
   let candidates = [];
   if (pool) {
     const avail = roster.filter((m) => (!usedIds.has(m.id) || m.id === value) && matchesSearch(m, q));
-    const rank = (m) => (pool.seatedIds.has(m.id) ? 2 : 0) + (pool.roles[m.id] === "sub" ? 1 : 0);
+    const rank = (m) => {
+      const seatedPenalty = pool.seatedIds.has(m.id) ? 2 : 0;
+      const isSub = pool.roles[m.id] === "sub";
+      const rolePenalty = preferSubs ? (isSub ? 0 : 1) : isSub ? 1 : 0;
+      return seatedPenalty + rolePenalty;
+    };
     const inPool = avail
       .filter((m) => pool.ids.has(m.id))
-      .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+      .sort((a, b) => {
+        const diff = rank(a) - rank(b);
+        if (diff !== 0) return diff;
+        const la = lab[a.id]?.rank ?? Infinity;
+        const lb = lab[b.id]?.rank ?? Infinity;
+        if (la !== lb) return la - lb;
+        return a.name.localeCompare(b.name);
+      });
     const outside = pool.showAll ? avail.filter((m) => !pool.ids.has(m.id)) : [];
     candidates = [...inPool, ...outside].slice(0, q ? 30 : 80);
   } else if (query) {
     candidates = roster.filter((m) => (!usedIds.has(m.id) || m.id === value) && matchesSearch(m, q)).slice(0, 15);
   }
   const showList = pool ? focused : !!query;
+
   useEffect(() => {
     itemRefs.current[highlighted]?.scrollIntoView({ block: "nearest" });
   }, [highlighted]);
@@ -33,39 +63,147 @@ export function SeatPicker({ value, roster, usedIds, powerByMember, onSelect, po
   if (value && !editing) {
     const outsider = current && pool && !pool.ids.has(current.id);
     const isSub = current && pool && pool.ids.has(current.id) && pool.roles[current.id] === "sub";
+    const phases = current && phasesByMember ? phasesByMember[current.id] || [] : [];
+
     return (
-      <div style={{ display: "flex", gap: 6, flex: 1 }}>
-        <div
-          className="wsc-input"
-          style={{ flex: 1, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "space-between" }}
-          onClick={() => {
-            setEditing(true);
-            setQuery(isFreeText ? value : "");
-          }}
-        >
-          <span>
-            {current ? current.name : value}
-            {outsider && <SeatTag tone="amber" title="Not in this event's sign-ups">Not signed up</SeatTag>}
-            {isSub && <SeatTag title="Signed up as a sub">Sub</SeatTag>}
-          </span>
-          {current ? (
-            <span style={{ display: "inline-flex", alignItems: "center" }}>
-              <LabyrinthTag id={current.id} />
-              <MemberTrend id={current.id} />
-              {powerByMember[current.id] ? (
-                <span
-                  style={{ color: "var(--steel-dim)", fontFamily: "var(--font-mono)", fontSize: 12 }}
-                  title={fmtNum(powerByMember[current.id])}
-                >
-                  {fmtPower(powerByMember[current.id])}
-                </span>
-              ) : null}
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ display: "flex", gap: 6 }}>
+          <div
+            className="wsc-input"
+            style={{
+              flex: 1,
+              minWidth: 0,
+              cursor: "pointer",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 6,
+            }}
+            onClick={() => {
+              setEditing(true);
+              setQuery(isFreeText ? value : "");
+            }}
+          >
+            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {current ? current.name : value}
+              {outsider && <SeatTag tone="amber" title="Not in this event's sign-ups">Not signed up</SeatTag>}
+              {isSub && <SeatTag title="Signed up as a sub">Sub</SeatTag>}
+              {phases.length > 1 && (
+                <SeatTag title={`Assigned in phases: ${phases.map((p) => `P${p}`).join(", ")}`}>
+                  {phases.map((p) => `P${p}`).join("·")}
+                </SeatTag>
+              )}
             </span>
-          ) : null}
+            {current ? (
+              <span style={{ display: "inline-flex", alignItems: "center", flexShrink: 0 }}>
+                <LabyrinthTag id={current.id} />
+                <MemberTrend id={current.id} />
+                {powerByMember[current.id] ? (
+                  <span
+                    style={{ color: "var(--steel-dim)", fontFamily: "var(--font-mono)", fontSize: 11.5 }}
+                    title={fmtNum(powerByMember[current.id])}
+                  >
+                    {fmtPower(powerByMember[current.id])}
+                  </span>
+                ) : null}
+              </span>
+            ) : null}
+          </div>
+          {onSelectSub && !subValue && !pickingSub && (
+            <button
+              type="button"
+              className="wsc-btn wsc-btn-sm"
+              style={{ padding: "5px 8px", fontSize: 11.5, color: "var(--amber)" }}
+              title="Pair a backup Substitute on this seat (exports as Primary / Sub)"
+              onClick={() => setPickingSub(true)}
+            >
+              <UserPlus size={12} /> Sub
+            </button>
+          )}
+          <button
+            type="button"
+            className="wsc-btn wsc-btn-icon"
+            onClick={() => {
+              onSelect("");
+              if (onSelectSub && subValue) onSelectSub("");
+              setPickingSub(false);
+            }}
+            aria-label="Clear seat"
+          >
+            <X size={12} color="var(--steel-dim)" />
+          </button>
         </div>
-        <button className="wsc-btn wsc-btn-icon" onClick={() => onSelect("")} aria-label="Clear seat">
-          <X size={12} color="var(--steel-dim)" />
-        </button>
+
+        {onSelectSub && (subValue || pickingSub) && (
+          <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 5, paddingLeft: 14 }}>
+            <span style={{ fontSize: 11, fontFamily: "var(--font-mono)", color: "var(--amber)", fontWeight: 700, flexShrink: 0 }}>
+              / SUB
+            </span>
+            {subValue && !pickingSub ? (
+              <div style={{ display: "flex", gap: 6, flex: 1, minWidth: 0 }}>
+                <div
+                  className="wsc-input"
+                  style={{
+                    flex: 1,
+                    padding: "5px 10px",
+                    fontSize: 12.5,
+                    cursor: "pointer",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    borderColor: "rgba(240, 173, 78, 0.35)",
+                  }}
+                  onClick={() => setPickingSub(true)}
+                >
+                  <span>{subMember ? subMember.name : subValue}</span>
+                  {subMember && (
+                    <span style={{ display: "inline-flex", alignItems: "center" }}>
+                      <LabyrinthTag id={subMember.id} />
+                      <MemberTrend id={subMember.id} />
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="wsc-btn wsc-btn-icon"
+                  style={{ padding: 5 }}
+                  aria-label="Remove paired sub"
+                  onClick={() => {
+                    onSelectSub("");
+                    setPickingSub(false);
+                  }}
+                >
+                  <X size={11} color="var(--steel-dim)" />
+                </button>
+              </div>
+            ) : (
+              <div style={{ display: "flex", gap: 6, flex: 1 }}>
+                <SeatPicker
+                  value=""
+                  roster={roster}
+                  usedIds={new Set([value])}
+                  powerByMember={powerByMember}
+                  pool={pool}
+                  preferSubs
+                  placeholder="Pick backup Sub (or type name)…"
+                  onSelect={(id) => {
+                    onSelectSub(id);
+                    setPickingSub(false);
+                  }}
+                />
+                <button
+                  type="button"
+                  className="wsc-btn wsc-btn-icon"
+                  style={{ padding: 5 }}
+                  aria-label="Cancel sub picker"
+                  onClick={() => setPickingSub(false)}
+                >
+                  <X size={11} color="var(--steel-dim)" />
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
     );
   }
@@ -97,16 +235,19 @@ export function SeatPicker({ value, roster, usedIds, powerByMember, onSelect, po
       else commitFreeText();
     } else if (e.key === "Escape") {
       setQuery("");
+      setEditing(false);
     }
   };
 
   return (
-    <div style={{ position: "relative", flex: 1 }}>
+    <div style={{ position: "relative", flex: 1, minWidth: 0 }}>
       <input
         className="wsc-input"
-        placeholder={pool ? "Pick from sign-ups, or type any name…" : "Search a member, or type any name…"}
+        placeholder={
+          placeholder || (pool ? "Pick from sign-ups, or type any name…" : "Search a member, or type any name…")
+        }
         value={query}
-        autoFocus={editing}
+        autoFocus={editing || preferSubs}
         onChange={(e) => {
           setQuery(e.target.value);
           setHighlighted(0);
@@ -131,29 +272,37 @@ export function SeatPicker({ value, roster, usedIds, powerByMember, onSelect, po
           ) : (
             candidates.map((m, i) => {
               const inPool = !pool || pool.ids.has(m.id);
+              const firstRole = splitRoles(m.customRole)[0];
+              const phases = phasesByMember ? phasesByMember[m.id] || [] : [];
               return (
                 <div
                   key={m.id}
                   ref={(el) => (itemRefs.current[i] = el)}
                   className={`wsc-dropdown-item ${i === highlighted ? "active" : ""}`}
-                  style={{ opacity: pool && pool.seatedIds.has(m.id) && m.id !== value ? 0.6 : 1 }}
+                  style={{ opacity: pool && pool.seatedIds.has(m.id) && m.id !== value ? 0.65 : 1 }}
                   onMouseEnter={() => setHighlighted(i)}
                   onMouseDown={() => selectCandidate(m)}
                 >
-                  <span>
+                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                     {m.name}
+                    {firstRole && <SeatTag>{firstRole}</SeatTag>}
                     {pool && inPool && pool.roles[m.id] === "sub" && <SeatTag tone="amber">Sub</SeatTag>}
-                    {pool && inPool && pool.seatedIds.has(m.id) && <SeatTag>Seated</SeatTag>}
+                    {phases.length > 0 && (
+                      <SeatTag title={`Already seated in ${phases.map((p) => `P${p}`).join(", ")}`}>
+                        {phases.map((p) => `P${p}`).join("·")}
+                      </SeatTag>
+                    )}
+                    {!phases.length && pool && inPool && pool.seatedIds.has(m.id) && <SeatTag>Seated</SeatTag>}
                     {pool && !inPool && (
                       <SeatTag title="Seating them adds them to the event as a Joiner">Not signed up</SeatTag>
                     )}
                   </span>
-                  <span style={{ display: "inline-flex", alignItems: "center" }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", flexShrink: 0 }}>
                     <LabyrinthTag id={m.id} />
                     <MemberTrend id={m.id} />
                     {powerByMember[m.id] ? (
                       <span
-                        style={{ color: "var(--steel-dim)", fontFamily: "var(--font-mono)", fontSize: 12 }}
+                        style={{ color: "var(--steel-dim)", fontFamily: "var(--font-mono)", fontSize: 11.5 }}
                         title={fmtNum(powerByMember[m.id])}
                       >
                         {fmtPower(powerByMember[m.id])}
@@ -170,18 +319,37 @@ export function SeatPicker({ value, roster, usedIds, powerByMember, onSelect, po
   );
 }
 
-export function PoolPanel({ pool, roster, onToggleAll }) {
+export function PoolPanel({ pool, roster, powerByMember, onToggleAll }) {
+  const lab = useContext(LabyrinthContext);
   const [open, setOpen] = useState(false);
+  const [sortBy, setSortBy] = useState("labyrinth");
   useEffect(() => {
     if (pool.showAll) setOpen(true);
   }, [pool.showAll]);
+
+  const sortMembers = (list) =>
+    [...list].sort((a, b) => {
+      if (sortBy === "labyrinth") {
+        const la = lab[a.id]?.rank ?? Infinity;
+        const lb = lab[b.id]?.rank ?? Infinity;
+        if (la !== lb) return la - lb;
+      } else if (sortBy === "power") {
+        const pa = powerByMember?.[a.id] ? Number(powerByMember[a.id]) : -1;
+        const pb = powerByMember?.[b.id] ? Number(powerByMember[b.id]) : -1;
+        if (pa !== pb) return pb - pa;
+      }
+      return a.name.localeCompare(b.name);
+    });
+
   const pooled = roster.filter((m) => pool.ids.has(m.id));
   const isSub = (m) => pool.roles[m.id] === "sub";
   const unseated = pooled.filter((m) => !pool.seatedIds.has(m.id));
-  const unJ = unseated.filter((m) => !isSub(m));
-  const unS = unseated.filter(isSub);
+  const unJ = sortMembers(unseated.filter((m) => !isSub(m)));
+  const unS = sortMembers(unseated.filter(isSub));
   const ev = pool.event;
-  const outsiders = pool.showAll ? roster.filter((m) => !pool.ids.has(m.id) && !pool.seatedIds.has(m.id)) : [];
+  const outsiders = pool.showAll
+    ? sortMembers(roster.filter((m) => !pool.ids.has(m.id) && !pool.seatedIds.has(m.id)))
+    : [];
   const nothingToShow = unseated.length === 0 && outsiders.length === 0;
 
   return (
@@ -201,7 +369,7 @@ export function PoolPanel({ pool, roster, onToggleAll }) {
             {unS.length > 0 && ` · ${unS.length} sub${unS.length !== 1 ? "s" : ""}`}
           </div>
         </div>
-        <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
           <label
             style={{ fontSize: 12.5, display: "flex", gap: 6, alignItems: "center", cursor: "pointer" }}
             title="Seating someone who isn't signed up adds them to the event as a Joiner"
@@ -214,52 +382,48 @@ export function PoolPanel({ pool, roster, onToggleAll }) {
           </button>
         </div>
       </div>
+
       {open && !nothingToShow && (
-        <div className="wsc-scroll" style={{ marginTop: 12, maxHeight: 260, overflowY: "auto" }}>
-          {unseated.length > 0 && (
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-              {[...unJ, ...unS].map((m) => (
-                <span
-                  key={m.id}
-                  className="wsc-pill"
-                  style={{
-                    background: "var(--panel-2)",
-                    border: "1px solid var(--border-soft)",
-                    color: "var(--white)",
-                    gap: 4,
-                  }}
+        <div style={{ marginTop: 12 }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8, flexWrap: "wrap", gap: 8 }}>
+            <span style={{ fontSize: 11.5, color: "var(--steel-dim)" }}>
+              Unseated sign-ups ({unJ.length} joiners, {unS.length} subs)
+            </span>
+            <div className="wsc-tabs">
+              {[
+                ["labyrinth", "Labyrinth"],
+                ["power", "Power"],
+                ["name", "Name"],
+              ].map(([k, lbl]) => (
+                <button
+                  key={k}
+                  type="button"
+                  className={`wsc-tab ${sortBy === k ? "active" : ""}`}
+                  style={{ padding: "3px 9px", fontSize: 11.5 }}
+                  onClick={() => setSortBy(k)}
                 >
-                  {m.name}
-                  {isSub(m) && <SeatTag tone="amber">Sub</SeatTag>}
-                  <span style={{ marginLeft: 4, display: "inline-flex", alignItems: "center" }}>
-                    <LabyrinthTag id={m.id} />
-                    <MemberTrend id={m.id} />
-                  </span>
-                </span>
+                  {lbl}
+                </button>
               ))}
             </div>
-          )}
-          {outsiders.length > 0 && (
-            <>
-              <div
-                style={{ fontSize: 11.5, color: "var(--steel-dim)", margin: "12px 0 6px" }}
-                title="Seating one of these adds them to the event as a Joiner"
-              >
-                Not signed up ({outsiders.length}) — seating one adds them to the event as a Joiner
-              </div>
+          </div>
+
+          <div className="wsc-scroll" style={{ maxHeight: 260, overflowY: "auto" }}>
+            {unseated.length > 0 && (
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                {outsiders.map((m) => (
+                {[...unJ, ...unS].map((m) => (
                   <span
                     key={m.id}
                     className="wsc-pill"
                     style={{
-                      background: "transparent",
-                      color: "var(--steel)",
-                      border: "1px solid var(--border)",
+                      background: "var(--panel-2)",
+                      border: "1px solid var(--border-soft)",
+                      color: "var(--white)",
                       gap: 4,
                     }}
                   >
                     {m.name}
+                    {isSub(m) && <SeatTag tone="amber">Sub</SeatTag>}
                     <span style={{ marginLeft: 4, display: "inline-flex", alignItems: "center" }}>
                       <LabyrinthTag id={m.id} />
                       <MemberTrend id={m.id} />
@@ -267,8 +431,38 @@ export function PoolPanel({ pool, roster, onToggleAll }) {
                   </span>
                 ))}
               </div>
-            </>
-          )}
+            )}
+            {outsiders.length > 0 && (
+              <>
+                <div
+                  style={{ fontSize: 11.5, color: "var(--steel-dim)", margin: "12px 0 6px" }}
+                  title="Seating one of these adds them to the event as a Joiner"
+                >
+                  Not signed up ({outsiders.length}) — seating one adds them to the event as a Joiner
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  {outsiders.map((m) => (
+                    <span
+                      key={m.id}
+                      className="wsc-pill"
+                      style={{
+                        background: "transparent",
+                        color: "var(--steel)",
+                        border: "1px solid var(--border)",
+                        gap: 4,
+                      }}
+                    >
+                      {m.name}
+                      <span style={{ marginLeft: 4, display: "inline-flex", alignItems: "center" }}>
+                        <LabyrinthTag id={m.id} />
+                        <MemberTrend id={m.id} />
+                      </span>
+                    </span>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
         </div>
       )}
     </div>

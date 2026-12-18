@@ -1,4 +1,5 @@
 import { supabase } from "../supabaseClient.js";
+import { remapSeats } from "./seats.js";
 import {
   canyonToRow,
   customToRow,
@@ -43,14 +44,6 @@ export function exportBackupJson({
   URL.revokeObjectURL(url);
 }
 
-const remapSeatMap = (seats, memberMap) => {
-  const next = {};
-  Object.entries(seats || {}).forEach(([k, arr]) => {
-    next[k] = Array.isArray(arr) ? arr.map((v) => (v && memberMap[v] ? memberMap[v] : v)) : arr;
-  });
-  return next;
-};
-
 export async function importBackupJson(file, fallbackConfig) {
   const text = await file.text();
   const data = JSON.parse(text);
@@ -90,14 +83,14 @@ export async function importBackupJson(file, fallbackConfig) {
   }
 
   for (const c of oldCanyon) {
-    const remapped = { ...c, seats: remapSeatMap(c.seats, memberIdMap) };
+    const remapped = { ...c, seats: remapSeats(c.seats, memberIdMap) };
     const { data: row, error } = await supabase.from("canyon_assignments").insert(canyonToRow(remapped)).select().single();
     if (error || !row) throw new Error(`Failed restoring canyon plan "${c.name || ""}": ${error?.message || "unknown error"}`);
     canyonIdMap[c.id] = row.id;
   }
 
   for (const f of oldFoundry) {
-    const remapped = { ...f, seats: remapSeatMap(f.seats, memberIdMap) };
+    const remapped = { ...f, seats: remapSeats(f.seats, memberIdMap) };
     const { data: row, error } = await supabase.from("foundry_assignments").insert(foundryToRow(remapped)).select().single();
     if (error || !row) throw new Error(`Failed restoring foundry plan "${f.name || ""}": ${error?.message || "unknown error"}`);
     foundryIdMap[f.id] = row.id;

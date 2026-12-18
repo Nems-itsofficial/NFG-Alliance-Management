@@ -1,16 +1,29 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { CheckSquare, Download, Plus, Save, Trash2, X } from "lucide-react";
-import { CANYON_TEAMS, FOUNDRY_BUILDINGS } from "../../lib/constants.js";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { CheckSquare, Copy, Download, Plus, Save, Sparkles, Trash2, X } from "lucide-react";
+import { CANYON_TEAMS, FOUNDRY_BUILDINGS, FOUNDRY_PHASES } from "../../lib/constants.js";
 import { detectLegion, fmtDate, matchesSearch, planTypeOf, todayStr, uid } from "../../lib/formatters.js";
+import {
+  allSeatedMemberIds,
+  autoFillCanyonByLabyrinth,
+  countPairedSubs,
+  countPrimarySeats,
+  foundryPhasesByMember,
+  getPairedSub,
+  setPairedSub,
+} from "../../lib/seats.js";
+import { formatCanyonDiscord, formatCustomDiscord, formatFoundryDiscord } from "../../lib/discordFormat.js";
+import { LabyrinthContext } from "../../context/AppContexts.jsx";
 import { PoolPanel, SeatPicker } from "../common/SeatPicker.jsx";
 import { EmptyState, Modal } from "../common/UI.jsx";
 
-function AssignmentModal({ onClose, onSave, events }) {
+function AssignmentModal({ onClose, onSave, events, canyonAssignments, foundryAssignments }) {
   const [type, setType] = useState("canyon");
   const [name, setName] = useState("");
   const [date, setDate] = useState(todayStr());
   const [legion, setLegion] = useState("LG1");
   const [eventId, setEventId] = useState("");
+  const [cloneFromId, setCloneFromId] = useState("");
+
   const canSave = name.trim().length > 0;
   const typeName = type === "canyon" ? "Canyon Clash" : type === "foundry" ? "Foundry Battle" : "";
   const today = todayStr();
@@ -19,6 +32,8 @@ function AssignmentModal({ onClose, onSave, events }) {
     ...ofType.filter((e) => e.date >= today).sort((a, b) => a.date.localeCompare(b.date)),
     ...ofType.filter((e) => e.date < today).sort((a, b) => b.date.localeCompare(a.date)),
   ].slice(0, 15);
+
+  const cloneOptions = type === "canyon" ? canyonAssignments : type === "foundry" ? foundryAssignments : [];
 
   const pickEvent = (id) => {
     setEventId(id);
@@ -31,16 +46,21 @@ function AssignmentModal({ onClose, onSave, events }) {
   };
 
   const placeholders = {
-    canyon: 'e.g. "Canyon Clash — Aug 28"',
-    foundry: 'e.g. "Foundry Battle — Aug 30"',
-    custom: 'e.g. "Alliance Championship — Sep 2"',
+    canyon: 'e.g. "Canyon Clash — Dec 20"',
+    foundry: 'e.g. "Foundry Battle · Legion 1 — Dec 22"',
+    custom: 'e.g. "Alliance Championship — Dec 25"',
   };
 
   const build = () => {
     const base = { id: uid(), name, date };
-    if (type === "foundry") return { ...base, legion, seats: {} };
+    let clonedSeats = {};
+    if (cloneFromId && (type === "canyon" || type === "foundry")) {
+      const src = cloneOptions.find((p) => p.id === cloneFromId);
+      if (src?.seats) clonedSeats = JSON.parse(JSON.stringify(src.seats));
+    }
+    if (type === "foundry") return { ...base, legion, seats: clonedSeats };
     if (type === "custom") return { ...base, teams: [] };
-    return { ...base, seats: {} };
+    return { ...base, seats: clonedSeats };
   };
 
   return (
@@ -53,6 +73,7 @@ function AssignmentModal({ onClose, onSave, events }) {
           onChange={(e) => {
             setType(e.target.value);
             setEventId("");
+            setCloneFromId("");
           }}
         >
           <option value="canyon">Canyon Clash</option>
@@ -62,7 +83,7 @@ function AssignmentModal({ onClose, onSave, events }) {
       </div>
       {fromEvents.length > 0 && (
         <div className="wsc-field">
-          <label className="wsc-label">Start from an existing event (optional)</label>
+          <label className="wsc-label">Link to an existing event (optional)</label>
           <select className="wsc-select" value={eventId} onChange={(e) => pickEvent(e.target.value)}>
             <option value="">None — blank plan</option>
             {fromEvents.map((e) => (
@@ -73,7 +94,24 @@ function AssignmentModal({ onClose, onSave, events }) {
             ))}
           </select>
           <div style={{ fontSize: 11.5, color: "var(--steel-dim)", marginTop: 5 }}>
-            The plan links to that event and seats people from its sign-ups.
+            Pulls that event&apos;s 30 Joiners &amp; 10 Subs into the seat picker.
+          </div>
+        </div>
+      )}
+      {cloneOptions.length > 0 && (
+        <div className="wsc-field">
+          <label className="wsc-label">Duplicate seats from previous plan (optional)</label>
+          <select className="wsc-select" value={cloneFromId} onChange={(e) => setCloneFromId(e.target.value)}>
+            <option value="">Start empty</option>
+            {cloneOptions.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+                {p.legion ? ` (${p.legion})` : ""}
+              </option>
+            ))}
+          </select>
+          <div style={{ fontSize: 11.5, color: "var(--steel-dim)", marginTop: 5 }}>
+            Copies the previous lineup; anyone who didn&apos;t sign up for the linked event will automatically show a &quot;Not signed up&quot; badge.
           </div>
         </div>
       )}
@@ -90,8 +128,8 @@ function AssignmentModal({ onClose, onSave, events }) {
         <div className="wsc-field">
           <label className="wsc-label">Legion</label>
           <select className="wsc-select" value={legion} onChange={(e) => setLegion(e.target.value)}>
-            <option value="LG1">Legion 1</option>
-            <option value="LG2">Legion 2</option>
+            <option value="LG1">Legion 1 (LG1)</option>
+            <option value="LG2">Legion 2 (LG2)</option>
           </select>
         </div>
       )}
@@ -115,7 +153,18 @@ function AssignmentModal({ onClose, onSave, events }) {
   );
 }
 
-function CanyonEditor({ assignment, members, growth, pool, onChangeSeats, onExport, onDelete, onBack }) {
+function CanyonEditor({
+  assignment,
+  members,
+  growth,
+  pool,
+  onChangeSeats,
+  onExport,
+  onCopyDiscord,
+  onDelete,
+  onBack,
+}) {
+  const lab = useContext(LabyrinthContext);
   const [showAll, setShowAll] = useState(false);
   const roster = members.filter((m) => m.status !== "left");
   const powerByMember = useMemo(() => {
@@ -127,15 +176,42 @@ function CanyonEditor({ assignment, members, growth, pool, onChangeSeats, onExpo
   }, [growth]);
 
   const seats = assignment.seats || {};
-  const usedIds = new Set(Object.values(seats).flat().filter(Boolean));
+  const usedIds = useMemo(() => allSeatedMemberIds(seats), [seats]);
+  const primaryCount = countPrimarySeats(seats, CANYON_TEAMS);
+  const subCount = countPairedSubs(seats);
+  const totalSeats = CANYON_TEAMS.reduce((s, t) => s + t.seats, 0);
+  const poolFull = pool ? { ...pool, showAll, seatedIds: usedIds } : null;
+
   const setSeat = (teamKey, idx, memberId) => {
-    const arr = [...(seats[teamKey] || [])];
+    const arr = [...(Array.isArray(seats[teamKey]) ? seats[teamKey] : [])];
     arr[idx] = memberId || null;
     onChangeSeats({ ...seats, [teamKey]: arr });
   };
-  const filledCount = [...usedIds].length;
-  const totalSeats = CANYON_TEAMS.reduce((s, t) => s + t.seats, 0);
-  const poolFull = pool ? { ...pool, showAll, seatedIds: usedIds } : null;
+
+  const setSub = (teamKey, idx, subId) => {
+    onChangeSeats(setPairedSub(seats, teamKey, idx, subId));
+  };
+
+  const handleAutoFill = () => {
+    if (
+      primaryCount > 0 &&
+      !window.confirm("Auto-Fill by Labyrinth Rank will replace the current Canyon seats. Continue?")
+    ) {
+      return;
+    }
+    const { seats: filled, count } = autoFillCanyonByLabyrinth({
+      poolIds: pool?.ids,
+      poolRoles: pool?.roles,
+      members,
+      growth,
+      labyrinthRanks: lab,
+    });
+    if (count === 0) {
+      window.alert("No active Joiners available to auto-fill.");
+      return;
+    }
+    onChangeSeats(filled);
+  };
 
   return (
     <div>
@@ -152,49 +228,100 @@ function CanyonEditor({ assignment, members, growth, pool, onChangeSeats, onExpo
         <button className="wsc-btn wsc-btn-sm" onClick={onBack}>
           &larr; Back to plans
         </button>
-        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <span style={{ fontSize: 12.5, color: "var(--steel-dim)", fontFamily: "var(--font-mono)" }}>
-            {filledCount} / {totalSeats} seats filled
+            {primaryCount} / {totalSeats} seats{subCount > 0 ? ` · ${subCount} sub${subCount !== 1 ? "s" : ""} paired` : ""}
           </span>
+          <button
+            className="wsc-btn wsc-btn-sm"
+            onClick={handleAutoFill}
+            title="Sorts Joiners by Labyrinth Rank (#1 first) into Anchor -> Balanced Harassment 1/2/3 -> Wall"
+          >
+            <Sparkles size={13} color="var(--frost)" /> Auto-fill by Labyrinth
+          </button>
+          <button
+            className="wsc-btn wsc-btn-sm"
+            onClick={() => onCopyDiscord(formatCanyonDiscord(assignment, members))}
+          >
+            <Copy size={13} /> Copy Discord
+          </button>
           <button className="wsc-btn wsc-btn-sm wsc-btn-danger" onClick={onDelete}>
             <Trash2 size={12} /> Delete
           </button>
           <button className="wsc-btn wsc-btn-primary" onClick={onExport}>
-            <Download size={13} /> Export to Excel
+            <Download size={13} /> Export Excel
           </button>
         </div>
       </div>
-      {poolFull && <PoolPanel pool={poolFull} roster={roster} onToggleAll={() => setShowAll((v) => !v)} />}
-      {CANYON_TEAMS.map((team) => (
-        <div key={team.key} className="wsc-card" style={{ marginBottom: 12 }}>
-          <div className="wsc-stat-label" style={{ marginBottom: 10 }}>
-            {team.label} <span style={{ color: "var(--steel-dim)", fontWeight: 500 }}>({team.seats} seats)</span>
-          </div>
-          {Array.from({ length: team.seats }).map((_, i) => {
-            const currentId = seats[team.key]?.[i] || "";
-            return (
-              <div key={i} style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 7 }}>
-                <span style={{ width: 22, textAlign: "right", color: "var(--steel-dim)", fontFamily: "var(--font-mono)", fontSize: 12 }}>
+
+      {poolFull && (
+        <PoolPanel pool={poolFull} roster={roster} powerByMember={powerByMember} onToggleAll={() => setShowAll((v) => !v)} />
+      )}
+
+      {CANYON_TEAMS.map((team) => {
+        const teamArr = Array.isArray(seats[team.key]) ? seats[team.key] : [];
+        const teamFilled = teamArr.slice(0, team.seats).filter(Boolean).length;
+        return (
+          <div
+            key={team.key}
+            className="wsc-card"
+            style={{ marginBottom: 12, borderTop: `2px solid ${team.accent}` }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, marginBottom: 4, flexWrap: "wrap" }}>
+              <div className="wsc-stat-label" style={{ margin: 0, color: team.accent }}>
+                {team.label}
+              </div>
+              <span style={{ fontSize: 11.5, color: "var(--steel-dim)", fontFamily: "var(--font-mono)" }}>
+                {teamFilled} / {team.seats} filled
+              </span>
+            </div>
+            {team.hint && (
+              <div style={{ fontSize: 12, color: "var(--steel-dim)", marginBottom: 10 }}>{team.hint}</div>
+            )}
+            {Array.from({ length: team.seats }).map((_, i) => (
+              <div key={i} style={{ display: "flex", gap: 8, alignItems: "flex-start", marginBottom: 7 }}>
+                <span
+                  style={{
+                    width: 22,
+                    paddingTop: 9,
+                    textAlign: "right",
+                    color: "var(--steel-dim)",
+                    fontFamily: "var(--font-mono)",
+                    fontSize: 12,
+                  }}
+                >
                   {i + 1}
                 </span>
                 <SeatPicker
-                  value={currentId}
+                  value={teamArr[i] || ""}
+                  subValue={getPairedSub(seats, team.key, i)}
                   roster={roster}
                   usedIds={usedIds}
                   powerByMember={powerByMember}
                   pool={poolFull}
                   onSelect={(id) => setSeat(team.key, i, id)}
+                  onSelectSub={(subId) => setSub(team.key, i, subId)}
                 />
               </div>
-            );
-          })}
-        </div>
-      ))}
+            ))}
+          </div>
+        );
+      })}
     </div>
   );
 }
 
-function FoundryEditor({ assignment, members, growth, pool, onChangeSeats, onExport, onDelete, onBack }) {
+function FoundryEditor({
+  assignment,
+  members,
+  growth,
+  pool,
+  onChangeSeats,
+  onExport,
+  onCopyDiscord,
+  onDelete,
+  onBack,
+}) {
   const [showAll, setShowAll] = useState(false);
   const roster = members.filter((m) => m.status !== "left");
   const powerByMember = useMemo(() => {
@@ -206,16 +333,27 @@ function FoundryEditor({ assignment, members, growth, pool, onChangeSeats, onExp
   }, [growth]);
 
   const seats = assignment.seats || {};
+  const seatedIds = useMemo(() => allSeatedMemberIds(seats), [seats]);
+  const phasesByMember = useMemo(() => foundryPhasesByMember(seats), [seats]);
   const totalSeats = FOUNDRY_BUILDINGS.reduce((s, b) => s + b.seats, 0);
-  const filled = Object.values(seats).flat().filter(Boolean).length;
-  const poolFull = pool
-    ? { ...pool, showAll, seatedIds: new Set(Object.values(seats).flat().filter(Boolean)) }
-    : null;
+  const filled = countPrimarySeats(seats, FOUNDRY_BUILDINGS);
+  const subCount = countPairedSubs(seats);
+  const poolFull = pool ? { ...pool, showAll, seatedIds } : null;
 
   const setSeat = (buildingKey, idx, memberId) => {
-    const arr = [...(seats[buildingKey] || [])];
+    const arr = [...(Array.isArray(seats[buildingKey]) ? seats[buildingKey] : [])];
     arr[idx] = memberId || null;
     onChangeSeats({ ...seats, [buildingKey]: arr });
+  };
+
+  const setSub = (buildingKey, idx, subId) => {
+    onChangeSeats(setPairedSub(seats, buildingKey, idx, subId));
+  };
+
+  const slotRoleLabel = (b, idx) => {
+    if (idx === 0 && b.firstRole) return { text: b.firstRole, lead: true };
+    if (b.numberedRole) return { text: `${b.numberedRole} ${idx + 1}`, lead: false };
+    return { text: b.restRole || `Seat ${idx + 1}`, lead: false };
   };
 
   return (
@@ -233,41 +371,111 @@ function FoundryEditor({ assignment, members, growth, pool, onChangeSeats, onExp
         <button className="wsc-btn wsc-btn-sm" onClick={onBack}>
           &larr; Back to plans
         </button>
-        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <span style={{ fontSize: 12.5, color: "var(--steel-dim)", fontFamily: "var(--font-mono)" }}>
-            {filled} / {totalSeats} seats filled · {assignment.legion === "LG2" ? "Legion 2" : "Legion 1"}
+            {filled} / {totalSeats} slots{subCount > 0 ? ` · ${subCount} sub${subCount !== 1 ? "s" : ""} paired` : ""} ·{" "}
+            {assignment.legion === "LG2" ? "Legion 2" : "Legion 1"}
           </span>
+          <button
+            className="wsc-btn wsc-btn-sm"
+            onClick={() => onCopyDiscord(formatFoundryDiscord(assignment, members))}
+          >
+            <Copy size={13} /> Copy Discord
+          </button>
           <button className="wsc-btn wsc-btn-sm wsc-btn-danger" onClick={onDelete}>
             <Trash2 size={12} /> Delete
           </button>
           <button className="wsc-btn wsc-btn-primary" onClick={onExport}>
-            <Download size={13} /> Export to Excel
+            <Download size={13} /> Export Excel
           </button>
         </div>
       </div>
-      {poolFull && <PoolPanel pool={poolFull} roster={roster} onToggleAll={() => setShowAll((v) => !v)} />}
-      {FOUNDRY_BUILDINGS.map((b) => (
-        <div key={b.key} className="wsc-card" style={{ marginBottom: 10 }}>
-          <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 9, color: "var(--white)" }}>
-            {b.label} <span style={{ color: "var(--steel-dim)", fontWeight: 400 }}>({b.seats} seats)</span>
-          </div>
-          {Array.from({ length: b.seats }).map((_, i) => (
-            <div key={i} style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 7 }}>
-              <span style={{ width: 22, textAlign: "right", color: "var(--steel-dim)", fontFamily: "var(--font-mono)", fontSize: 12 }}>
-                {i + 1}
+
+      {poolFull && (
+        <PoolPanel pool={poolFull} roster={roster} powerByMember={powerByMember} onToggleAll={() => setShowAll((v) => !v)} />
+      )}
+
+      {FOUNDRY_PHASES.map((ph) => {
+        const buildings = FOUNDRY_BUILDINGS.filter((b) => b.phase === ph.phase);
+        return (
+          <div key={ph.phase}>
+            <div className="wsc-phase-banner">
+              <span className="wsc-phase-title">
+                Phase {ph.phase} · {ph.label}
               </span>
-              <SeatPicker
-                value={seats[b.key]?.[i] || ""}
-                roster={roster}
-                usedIds={new Set()}
-                powerByMember={powerByMember}
-                pool={poolFull}
-                onSelect={(id) => setSeat(b.key, i, id)}
-              />
+              <span className="wsc-phase-sub">{ph.subtitle}</span>
             </div>
-          ))}
-        </div>
-      ))}
+            <div className="wsc-foundry-grid">
+              {buildings.map((b) => {
+                const bArr = Array.isArray(seats[b.key]) ? seats[b.key] : [];
+                const bFilled = bArr.slice(0, b.seats).filter(Boolean).length;
+                return (
+                  <div
+                    key={b.key}
+                    className="wsc-card"
+                    style={{
+                      borderTop: `2px solid ${b.accent}`,
+                      gridColumn: b.key === "offensive" ? "1 / -1" : undefined,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: 8,
+                        marginBottom: b.note ? 4 : 10,
+                      }}
+                    >
+                      <div style={{ fontSize: 13.5, fontWeight: 700, color: "var(--white)", display: "flex", alignItems: "center", gap: 8 }}>
+                        <span style={{ width: 8, height: 8, borderRadius: 2, background: b.accent, display: "inline-block" }} />
+                        {b.label}
+                        {b.optional && (
+                          <span style={{ fontSize: 10.5, color: "var(--steel-dim)", fontWeight: 500 }}>(optional)</span>
+                        )}
+                      </div>
+                      <span style={{ fontSize: 11.5, color: "var(--steel-dim)", fontFamily: "var(--font-mono)" }}>
+                        {bFilled} / {b.seats}
+                      </span>
+                    </div>
+                    {b.note && (
+                      <div style={{ fontSize: 11.5, color: "var(--steel-dim)", marginBottom: 10 }}>{b.note}</div>
+                    )}
+                    {Array.from({ length: b.seats }).map((_, i) => {
+                      const role = slotRoleLabel(b, i);
+                      let slotPlaceholder;
+                      if (b.key === "castle" && i === 0) slotPlaceholder = "All rally leaders (default if blank)…";
+                      else if (b.key === "offensive" && i === 1) slotPlaceholder = "Gathering team (default if fillers left blank)…";
+                      return (
+                        <div key={i} style={{ display: "flex", gap: 8, alignItems: "flex-start", marginBottom: 7 }}>
+                          <span
+                            className={`wsc-seat-role ${role.lead ? "wsc-seat-role-lead" : ""}`}
+                            style={{ marginTop: 6 }}
+                          >
+                            {role.text}
+                          </span>
+                          <SeatPicker
+                            value={bArr[i] || ""}
+                            subValue={getPairedSub(seats, b.key, i)}
+                            roster={roster}
+                            usedIds={new Set()}
+                            powerByMember={powerByMember}
+                            pool={poolFull}
+                            phasesByMember={phasesByMember}
+                            placeholder={slotPlaceholder}
+                            onSelect={(id) => setSeat(b.key, i, id)}
+                            onSelectSub={(subId) => setSub(b.key, i, subId)}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -412,7 +620,7 @@ function CustomTeamCard({ team, roster, powerByMember, onChange, onRemove }) {
   );
 }
 
-function CustomEditor({ assignment, members, growth, onChangeTeams, onExport, onDelete, onBack }) {
+function CustomEditor({ assignment, members, growth, onChangeTeams, onExport, onCopyDiscord, onDelete, onBack }) {
   const roster = members.filter((m) => m.status !== "left");
   const powerByMember = useMemo(() => {
     const map = {};
@@ -450,11 +658,17 @@ function CustomEditor({ assignment, members, growth, onChangeTeams, onExport, on
           &larr; Back to plans
         </button>
         <div style={{ display: "flex", gap: 8 }}>
+          <button
+            className="wsc-btn wsc-btn-sm"
+            onClick={() => onCopyDiscord(formatCustomDiscord(assignment, members))}
+          >
+            <Copy size={13} /> Copy Discord
+          </button>
           <button className="wsc-btn wsc-btn-sm wsc-btn-danger" onClick={onDelete}>
             <Trash2 size={12} /> Delete
           </button>
           <button className="wsc-btn wsc-btn-primary" onClick={onExport}>
-            <Download size={13} /> Export to Excel
+            <Download size={13} /> Export Excel
           </button>
         </div>
       </div>
@@ -490,6 +704,7 @@ export function AssignmentsTab({
   events,
   participation,
   onAddSignUp,
+  onCopyDiscord,
   openRequest,
   onOpenRequestHandled,
   onCreateCanyon,
@@ -544,7 +759,7 @@ export function AssignmentsTab({
   const openCustom = customAssignments.find((a) => a.id === openCustomId);
 
   const confirmDeleteOne = (type, plan) => {
-    if (!window.confirm(`Delete "${plan.name}"? Any linked event will be unlinked, and this can't be undone.`)) return;
+    if (!window.confirm(`Delete "${plan.name}"? Any linked event stays intact (only unlinked). This can't be undone.`)) return;
     if (type === "canyon") {
       onDeleteCanyon(plan.id);
       if (openCanyonId === plan.id) setOpenCanyonId(null);
@@ -566,6 +781,7 @@ export function AssignmentsTab({
         pool={poolFor("canyon", openCanyon)}
         onChangeSeats={(seats) => onChangeCanyonSeats(openCanyon.id, seats)}
         onExport={() => onExportCanyon(openCanyon)}
+        onCopyDiscord={onCopyDiscord}
         onDelete={() => confirmDeleteOne("canyon", openCanyon)}
         onBack={() => setOpenCanyonId(null)}
       />
@@ -580,6 +796,7 @@ export function AssignmentsTab({
         pool={poolFor("foundry", openFoundry)}
         onChangeSeats={(seats) => onChangeFoundrySeats(openFoundry.id, seats)}
         onExport={() => onExportFoundry(openFoundry)}
+        onCopyDiscord={onCopyDiscord}
         onDelete={() => confirmDeleteOne("foundry", openFoundry)}
         onBack={() => setOpenFoundryId(null)}
       />
@@ -593,6 +810,7 @@ export function AssignmentsTab({
         growth={growth}
         onChangeTeams={(teams) => onChangeCustomTeams(openCustom.id, teams)}
         onExport={() => onExportCustom(openCustom)}
+        onCopyDiscord={onCopyDiscord}
         onDelete={() => confirmDeleteOne("custom", openCustom)}
         onBack={() => setOpenCustomId(null)}
       />
@@ -629,7 +847,7 @@ export function AssignmentsTab({
     if (items.length === 0) return;
     if (
       !window.confirm(
-        `Delete ${items.length} selected battle plan${items.length !== 1 ? "s" : ""}? Any linked events will be unlinked, and this can't be undone.`
+        `Delete ${items.length} selected battle plan${items.length !== 1 ? "s" : ""}? All linked events & attendance history stay intact. This can't be undone.`
       )
     ) {
       return;
@@ -700,19 +918,24 @@ export function AssignmentsTab({
           />
         </div>
       ) : (
-        <div className="wsc-grid" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))" }}>
+        <div className="wsc-grid" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(270px, 1fr))" }}>
           {combined.map((a) => {
             const key = `${a._type}:${a.id}`;
             const isSelected = selectedKeys.has(key);
             let summary;
+            let pct = null;
             if (a._type === "canyon") {
-              const filled = Object.values(a.seats || {}).flat().filter(Boolean).length;
+              const filled = countPrimarySeats(a.seats, CANYON_TEAMS);
+              const subs = countPairedSubs(a.seats);
               const total = CANYON_TEAMS.reduce((s, t) => s + t.seats, 0);
-              summary = `${filled} / ${total} seats filled`;
+              pct = Math.min(100, Math.round((filled / total) * 100));
+              summary = `${filled} / ${total} seats${subs ? ` · ${subs} subs` : ""}`;
             } else if (a._type === "foundry") {
-              const filled = Object.values(a.seats || {}).flat().filter(Boolean).length;
+              const filled = countPrimarySeats(a.seats, FOUNDRY_BUILDINGS);
+              const subs = countPairedSubs(a.seats);
               const total = FOUNDRY_BUILDINGS.reduce((s, b) => s + b.seats, 0);
-              summary = `${filled} / ${total} seats · ${a.legion || "LG1"}`;
+              pct = Math.min(100, Math.round((filled / total) * 100));
+              summary = `${filled} / ${total} slots · ${a.legion || "LG1"}${subs ? ` · ${subs} subs` : ""}`;
             } else {
               const teamCount = (a.teams || []).length;
               summary = `${teamCount} team${teamCount !== 1 ? "s" : ""}`;
@@ -766,11 +989,11 @@ export function AssignmentsTab({
                     {typeLabel[a._type]}
                   </span>
                 </div>
-                <div style={{ fontSize: 12, color: "var(--steel-dim)", marginBottom: 12 }}>
+                <div style={{ fontSize: 12, color: "var(--steel-dim)", marginBottom: 10 }}>
                   {a.date ? fmtDate(a.date) : "No date set"}
                 </div>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                  <div style={{ fontFamily: "var(--font-mono)", fontSize: 12.5, color: "var(--frost)", fontWeight: 600 }}>
+                  <div style={{ fontFamily: "var(--font-mono)", fontSize: 12, color: "var(--frost)", fontWeight: 600 }}>
                     {summary}
                   </div>
                   {!selectMode && (
@@ -789,6 +1012,11 @@ export function AssignmentsTab({
                     </button>
                   )}
                 </div>
+                {pct !== null && (
+                  <div className="wsc-progress" title={`${pct}% slots filled`}>
+                    <div className="wsc-progress-fill" style={{ width: `${pct}%` }} />
+                  </div>
+                )}
               </div>
             );
           })}
@@ -798,6 +1026,8 @@ export function AssignmentsTab({
       {showNew && (
         <AssignmentModal
           events={availableEvents}
+          canyonAssignments={canyonAssignments}
+          foundryAssignments={foundryAssignments}
           onClose={() => setShowNew(false)}
           onSave={(type, a, evId) => {
             if (type === "canyon") onCreateCanyon(a, evId);

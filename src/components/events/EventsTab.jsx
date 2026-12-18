@@ -12,6 +12,7 @@ import {
   usesRoles,
 } from "../../lib/formatters.js";
 import { attendedEventIds, isEventFinal } from "../../lib/reliability.js";
+import { allSeatedMemberIds } from "../../lib/seats.js";
 import { EmptyState, MemberTrend, Modal, ModeBadge, RolePill } from "../common/UI.jsx";
 
 export function EventModal({ onClose, onSave, canyonAssignments, foundryAssignments }) {
@@ -269,9 +270,7 @@ export function EventDetail({
   const isPlanType = !!planTypeOf(event.type);
   const detectedLegion = detectLegion(event.session);
   const planSeatIds = linkedPlan
-    ? [...new Set(Object.values(linkedPlan.seats || {}).flat().filter(Boolean))].filter((id) =>
-        members.some((m) => m.id === id)
-      )
+    ? [...allSeatedMemberIds(linkedPlan.seats)].filter((id) => members.some((m) => m.id === id))
     : [];
   const missingFromEvent = planSeatIds.filter((id) => !participantIds.has(id)).length;
 

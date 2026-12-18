@@ -7,6 +7,7 @@ import "./styles/theme.css";
 import { LabyrinthContext, ReliabilityContext } from "./context/AppContexts.jsx";
 import { daysAgo, detectLegion, fmtDate, planTypeOf, todayStr, uid } from "./lib/formatters.js";
 import { computeReliability } from "./lib/reliability.js";
+import { allSeatedMemberIds } from "./lib/seats.js";
 import { computeLabyrinthRanks } from "./lib/trackerParser.js";
 import {
   canyonToRow,
@@ -707,12 +708,22 @@ export default function App() {
   const importFromPlan = useCallback(
     async (event, plan) => {
       const rosterIds = new Set(members.map((m) => m.id));
-      const memberIds = [...new Set(Object.values(plan.seats || {}).flat().filter(Boolean))].filter((id) =>
-        rosterIds.has(id)
-      );
+      const memberIds = [...allSeatedMemberIds(plan.seats)].filter((id) => rosterIds.has(id));
       for (const memberId of memberIds) await toggleSignUp(event.id, memberId, true);
     },
     [toggleSignUp, members]
+  );
+
+  const copyDiscordText = useCallback(
+    async (text) => {
+      try {
+        await navigator.clipboard.writeText(text);
+        notify("Copied lineup for Discord!", "ok");
+      } catch {
+        window.prompt("Copy this Discord lineup:", text);
+      }
+    },
+    [notify]
   );
 
   const roster = members.filter((m) => m.status !== "left");
@@ -887,6 +898,7 @@ export default function App() {
                   events={events}
                   participation={participation}
                   reliability={reliability}
+                  onOpenEvent={(ev) => setOpenEvent(ev)}
                 />
               )}
               {tab === "roster" && (
@@ -927,6 +939,7 @@ export default function App() {
                   events={events}
                   participation={participation}
                   onAddSignUp={(evId, mId) => toggleSignUp(evId, mId, true)}
+                  onCopyDiscord={copyDiscordText}
                   openRequest={openPlanRequest}
                   onOpenRequestHandled={() => setOpenPlanRequest(null)}
                   members={members}
