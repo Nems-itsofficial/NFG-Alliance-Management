@@ -1,0 +1,357 @@
+import { useContext, useState } from "react";
+import { X } from "lucide-react";
+import { RELIABILITY } from "../../lib/constants.js";
+import { fmtNum, formatTenure, roleColor, splitRoles } from "../../lib/formatters.js";
+import { LabyrinthContext, ReliabilityContext } from "../../context/AppContexts.jsx";
+
+export function TenureLabel({ joinDate, endDate }) {
+  const val = formatTenure(joinDate, endDate);
+  return val === "Unknown" ? (
+    <span style={{ color: "var(--steel-dim)", fontStyle: "italic" }}>Unknown</span>
+  ) : (
+    <span>{val}</span>
+  );
+}
+
+export function TrendMark({ trend, withLabel, detail }) {
+  const map = {
+    worsening: ["▲", "var(--danger)", "Worsening"],
+    improving: ["▼", "var(--success)", "Improving"],
+    steady: ["–", "var(--steel-dim)", "Steady"],
+  };
+  const [sym, color, label] = map[trend] || map.steady;
+  return (
+    <span
+      style={{ color, fontWeight: 700 }}
+      title={`Unreliability trend: ${label.toLowerCase()}${detail ? " · " + detail : ""}`}
+    >
+      {sym}
+      {withLabel ? ` ${label}` : ""}
+    </span>
+  );
+}
+
+export function MemberTrend({ id }) {
+  const r = useContext(ReliabilityContext)[id];
+  if (!r || !r.trendVisible) return null;
+  const pct = Math.round(r.recent.rate * 100);
+  const title = `Recent unreliability ${pct}% (last ${RELIABILITY.window} sign-ups) vs ${Math.round(r.all.rate * 100)}% all-time${r.flagged ? " · flagged" : ""}`;
+  return (
+    <span
+      title={title}
+      style={{
+        fontSize: 12,
+        marginRight: 8,
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 4,
+        fontFamily: "var(--font-mono)",
+      }}
+    >
+      <span style={{ color: r.flagged ? "var(--danger)" : "var(--steel-dim)", fontWeight: r.flagged ? 700 : 400 }}>
+        {pct}%
+      </span>
+      {r.trend !== "steady" && <TrendMark trend={r.trend} />}
+    </span>
+  );
+}
+
+export function LabyrinthTag({ id }) {
+  const l = useContext(LabyrinthContext)[id];
+  if (!l) return null;
+  return (
+    <span
+      title={`Labyrinth rank #${l.rank} in the alliance (score ${fmtNum(l.score)})`}
+      style={{
+        fontSize: 12,
+        marginRight: 8,
+        color: "var(--frost)",
+        fontFamily: "var(--font-mono)",
+        fontWeight: 600,
+      }}
+    >
+      #{l.rank}
+    </span>
+  );
+}
+
+export function RankBadge({ rank }) {
+  const colors = { R5: "#F2C94C", R4: "#6FCBEA", R3: "#9BB0C4", R2: "#657C94", R1: "#4B6075" };
+  const c = colors[rank] || "#657C94";
+  return (
+    <span className="wsc-badge" style={{ background: `${c}20`, color: c, border: `1px solid ${c}44` }}>
+      {rank}
+    </span>
+  );
+}
+
+export function RankBubble({ rank }) {
+  const colors = { R5: "#F2C94C", R4: "#6FCBEA", R3: "#9BB0C4", R2: "#657C94", R1: "#4B6075" };
+  const c = colors[rank] || "#657C94";
+  const num = rank ? rank.replace("R", "") : "?";
+  return (
+    <span
+      title={rank}
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        width: 21,
+        height: 21,
+        borderRadius: "50%",
+        background: `${c}20`,
+        border: `1px solid ${c}66`,
+        color: c,
+        fontSize: 10.5,
+        fontWeight: 700,
+        fontFamily: "var(--font-mono)",
+        flexShrink: 0,
+      }}
+    >
+      {num}
+    </span>
+  );
+}
+
+export function RoleBadge({ label }) {
+  const roles = splitRoles(label);
+  if (roles.length === 0) return <span style={{ color: "var(--steel-dim)" }}>—</span>;
+  return (
+    <span style={{ display: "inline-flex", gap: 5, flexWrap: "wrap", justifyContent: "center" }}>
+      {roles.map((r, i) => {
+        const c = roleColor(r);
+        return (
+          <span
+            key={i}
+            className="wsc-role-badge"
+            style={{ color: c, borderColor: `${c}66`, background: `${c}14` }}
+          >
+            {r}
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
+export function RoleTagInput({ value, onChange }) {
+  const [text, setText] = useState("");
+  const roles = splitRoles(value);
+  const addRole = () => {
+    const t = text.trim();
+    if (t && !roles.includes(t)) onChange([...roles, t].join(", "));
+    setText("");
+  };
+  const removeRole = (r) => onChange(roles.filter((x) => x !== r).join(", "));
+  return (
+    <div>
+      {roles.length > 0 && (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
+          {roles.map((r) => {
+            const c = roleColor(r);
+            return (
+              <span
+                key={r}
+                className="wsc-role-badge"
+                style={{ color: c, borderColor: `${c}66`, background: `${c}14`, gap: 5 }}
+              >
+                {r}
+                <X size={11} style={{ cursor: "pointer" }} onClick={() => removeRole(r)} />
+              </span>
+            );
+          })}
+        </div>
+      )}
+      <input
+        className="wsc-input"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === ",") {
+            e.preventDefault();
+            addRole();
+          }
+        }}
+        onBlur={addRole}
+        placeholder={roles.length ? "Add another role…" : "e.g. Rally Lead"}
+      />
+    </div>
+  );
+}
+
+export function Modal({ title, onClose, children, wide }) {
+  return (
+    <div
+      className="wsc-modal-wrap"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className={`wsc-modal wsc-scroll ${wide ? "wide" : ""}`}>
+        <div className="wsc-modal-head">
+          <h3>{title}</h3>
+          <button className="wsc-btn wsc-btn-icon" onClick={onClose} aria-label="Close">
+            <X size={14} />
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+export function EmptyState({ title, body }) {
+  return (
+    <div className="wsc-empty">
+      <div className="wsc-empty-title">{title}</div>
+      <div style={{ fontSize: 13.5, maxWidth: 460, margin: "0 auto", lineHeight: 1.5 }}>{body}</div>
+    </div>
+  );
+}
+
+export function ReadinessGauge({ score }) {
+  const color = score >= 70 ? "#55C98E" : score >= 40 ? "#F0AD4E" : "#EC685B";
+  const r = 60;
+  const cx = 74;
+  const cy = 74;
+  const startAngle = 135;
+  const endAngle = 405;
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const arcPoint = (deg) => [cx + r * Math.cos(toRad(deg)), cy + r * Math.sin(toRad(deg))];
+  const [sx, sy] = arcPoint(startAngle);
+  const [ex, ey] = arcPoint(endAngle);
+  const clamped = Math.min(100, Math.max(0, score));
+  const valueAngle = startAngle + (clamped / 100) * (endAngle - startAngle);
+  const [vx, vy] = arcPoint(valueAngle);
+  return (
+    <svg viewBox="0 0 148 148" width="152" height="152">
+      <path
+        d={`M ${sx} ${sy} A ${r} ${r} 0 1 1 ${ex} ${ey}`}
+        fill="none"
+        stroke="rgba(148,179,208,0.14)"
+        strokeWidth="10"
+        strokeLinecap="round"
+      />
+      {clamped > 0 && (
+        <path
+          d={`M ${sx} ${sy} A ${r} ${r} 0 ${clamped / 100 > 0.5 ? 1 : 0} 1 ${vx} ${vy}`}
+          fill="none"
+          stroke={color}
+          strokeWidth="10"
+          strokeLinecap="round"
+          style={{ filter: `drop-shadow(0 0 6px ${color}66)` }}
+        />
+      )}
+      <text
+        x="74"
+        y="72"
+        textAnchor="middle"
+        fontFamily="JetBrains Mono, Consolas, monospace"
+        fontSize="28"
+        fontWeight="700"
+        fill="#ECF5FA"
+      >
+        {score}%
+      </text>
+      <text
+        x="74"
+        y="93"
+        textAnchor="middle"
+        fontFamily="Inter, Arial, sans-serif"
+        fontSize="9.5"
+        fontWeight="700"
+        letterSpacing="0.09em"
+        fill="#657C94"
+      >
+        READINESS
+      </text>
+    </svg>
+  );
+}
+
+export function SeatTag({ children, tone, title }) {
+  return (
+    <span
+      title={title}
+      style={{
+        marginLeft: 6,
+        padding: "1px 7px",
+        borderRadius: 99,
+        fontSize: 9.5,
+        fontWeight: 700,
+        letterSpacing: "0.05em",
+        textTransform: "uppercase",
+        fontFamily: "var(--font-mono)",
+        color: tone === "amber" ? "var(--amber)" : "var(--steel)",
+        background: tone === "amber" ? "rgba(240,173,78,0.12)" : "rgba(148,179,208,0.08)",
+        border: `1px solid ${tone === "amber" ? "rgba(240,173,78,0.45)" : "var(--border)"}`,
+      }}
+    >
+      {children}
+    </span>
+  );
+}
+
+export function ModeBadge({ mode }) {
+  const isStrategy = mode === "strategy";
+  const c = isStrategy ? "#B14EFF" : "#6FCBEA";
+  return (
+    <span
+      className="wsc-role-badge"
+      style={{
+        color: c,
+        borderColor: `${c}88`,
+        background: `${c}14`,
+        boxShadow: `0 0 8px ${c}33`,
+        marginLeft: 8,
+      }}
+    >
+      {isStrategy ? "Battle Record" : "Score Record"}
+    </span>
+  );
+}
+
+export function RolePill({ role, onToggle }) {
+  const sub = role === "sub";
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      title={sub ? "Sub — click to switch to Joiner" : "Joiner — click to switch to Sub"}
+      style={{
+        marginLeft: 8,
+        padding: "2px 8px",
+        borderRadius: 99,
+        cursor: "pointer",
+        fontSize: 10,
+        fontWeight: 700,
+        letterSpacing: "0.05em",
+        textTransform: "uppercase",
+        fontFamily: "var(--font-mono)",
+        background: sub ? "rgba(240,173,78,0.15)" : "rgba(148,179,208,0.08)",
+        color: sub ? "var(--amber)" : "var(--steel)",
+        border: `1px solid ${sub ? "rgba(240,173,78,0.5)" : "var(--border)"}`,
+      }}
+    >
+      {sub ? "Sub" : "Joiner"}
+    </button>
+  );
+}
+
+export function ToastStack({ toasts, onDismiss }) {
+  if (!toasts || toasts.length === 0) return null;
+  return (
+    <div className="wsc-toast-wrap" role="status" aria-live="polite">
+      {toasts.map((t) => (
+        <div
+          key={t.id}
+          className={`wsc-toast ${t.tone === "error" ? "wsc-toast-err" : t.tone === "ok" ? "wsc-toast-ok" : ""}`}
+          onClick={() => onDismiss(t.id)}
+        >
+          <span>{t.message}</span>
+          <X size={13} color="var(--steel-dim)" />
+        </div>
+      ))}
+    </div>
+  );
+}

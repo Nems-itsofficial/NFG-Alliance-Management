@@ -1,0 +1,566 @@
+import { useEffect, useMemo, useState } from "react";
+import { CheckSquare, Pencil, RotateCcw, Save, Search, Trash2, UserX, X } from "lucide-react";
+import { RANKS, RANKS_DESC, ROSTER_COLS } from "../../lib/constants.js";
+import {
+  daysAgo,
+  fmtDate,
+  fmtNum,
+  fmtPower,
+  matchesSearch,
+  splitRoles,
+  todayStr,
+  uid,
+} from "../../lib/formatters.js";
+import { EmptyState, Modal, RankBadge, RoleBadge, RoleTagInput, TenureLabel } from "../common/UI.jsx";
+
+export function MemberModal({ member, onClose, onSave, onDelete }) {
+  const [form, setForm] = useState(
+    member || {
+      name: "",
+      gameId: "",
+      rank: "R1",
+      status: "active",
+      customRole: "",
+      joinDate: "",
+      leftDate: "",
+      notes: "",
+      aliases: [],
+    }
+  );
+  const [aliasText, setAliasText] = useState((member?.aliases || []).join(", "));
+  const isEdit = !!member;
+  const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+  const canSave = form.name.trim().length > 0;
+  const isLeft = form.status === "left";
+
+  const toggleLeft = (checked) => {
+    if (checked && !form.leftDate) set("leftDate", todayStr());
+    setForm((f) => ({ ...f, status: checked ? "left" : "active" }));
+  };
+
+  const parseAliases = (raw) => {
+    const seen = new Set();
+    return raw
+      .split(",")
+      .map((s) => s.trim())
+      .filter((s) => {
+        if (!s) return false;
+        const key = s.toLowerCase();
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+  };
+
+  return (
+    <Modal title={isEdit ? "Edit member" : "Add member"} onClose={onClose}>
+      <div className="wsc-field">
+        <label className="wsc-label">In-game name</label>
+        <input
+          className="wsc-input"
+          value={form.name}
+          onChange={(e) => set("name", e.target.value)}
+          placeholder="Chief name"
+        />
+      </div>
+      <div className="wsc-field">
+        <label className="wsc-label">Game ID (optional)</label>
+        <input
+          className="wsc-input"
+          value={form.gameId}
+          onChange={(e) => set("gameId", e.target.value)}
+          placeholder="123456789"
+        />
+      </div>
+      <div className="wsc-field">
+        <label className="wsc-label">Search Tags / Plain-Text Name (Optional)</label>
+        <input
+          className="wsc-input"
+          value={aliasText}
+          onChange={(e) => setAliasText(e.target.value)}
+          placeholder="e.g. Nemesis, Nem"
+        />
+        <div style={{ fontSize: 12, color: "var(--steel-dim)", marginTop: 4 }}>
+          Separate multiple tags with commas. Add normal letters here if their name uses special characters, so you can still search them easily.
+        </div>
+      </div>
+      <div style={{ display: "flex", gap: 10 }}>
+        <div className="wsc-field" style={{ flex: 1 }}>
+          <label className="wsc-label">Rank</label>
+          <select className="wsc-select" value={form.rank} onChange={(e) => set("rank", e.target.value)}>
+            {RANKS.map((r) => (
+              <option key={r} value={r}>
+                {r}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="wsc-field" style={{ flex: 1 }}>
+          <label className="wsc-label">Custom role(s) (optional)</label>
+          <RoleTagInput value={form.customRole} onChange={(v) => set("customRole", v)} />
+        </div>
+      </div>
+      <div style={{ display: "flex", gap: 10 }}>
+        <div className="wsc-field" style={{ flex: 1 }}>
+          <label className="wsc-label">Join date</label>
+          <input
+            className="wsc-input"
+            type="date"
+            value={form.joinDate}
+            onChange={(e) => set("joinDate", e.target.value)}
+          />
+          <div style={{ fontSize: 12, color: "var(--steel-dim)", marginTop: 4 }}>
+            Blank by default — set it if you know it, otherwise tenure shows &quot;Unknown&quot;.
+          </div>
+        </div>
+        {isLeft && (
+          <div className="wsc-field" style={{ flex: 1 }}>
+            <label className="wsc-label">Left date</label>
+            <input
+              className="wsc-input"
+              type="date"
+              value={form.leftDate}
+              onChange={(e) => set("leftDate", e.target.value)}
+            />
+          </div>
+        )}
+      </div>
+      <div className="wsc-field" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <input
+          type="checkbox"
+          className="wsc-checkbox"
+          id="left-toggle"
+          checked={isLeft}
+          onChange={(e) => toggleLeft(e.target.checked)}
+        />
+        <label htmlFor="left-toggle" style={{ fontSize: 13.5, color: "var(--steel)", cursor: "pointer" }}>
+          This member has left the alliance
+        </label>
+      </div>
+      <div className="wsc-field">
+        <label className="wsc-label">Notes</label>
+        <textarea
+          className="wsc-textarea"
+          rows={2}
+          value={form.notes}
+          onChange={(e) => set("notes", e.target.value)}
+          placeholder="Timezone, anything worth remembering"
+        />
+      </div>
+      <div style={{ display: "flex", gap: 8, marginTop: 18, justifyContent: "space-between" }}>
+        {isEdit ? (
+          <button className="wsc-btn wsc-btn-danger" onClick={() => onDelete(form.id)}>
+            <Trash2 size={13} /> Delete permanently
+          </button>
+        ) : (
+          <span />
+        )}
+        <div style={{ display: "flex", gap: 8 }}>
+          <button className="wsc-btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            className="wsc-btn wsc-btn-primary"
+            disabled={!canSave}
+            onClick={() => canSave && onSave({ ...form, aliases: parseAliases(aliasText), id: form.id || uid() })}
+          >
+            <Save size={13} /> Save
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+export function BulkLeaveModal({ count, onClose, onConfirm }) {
+  const [date, setDate] = useState(todayStr());
+  return (
+    <Modal title={`Mark ${count} member${count > 1 ? "s" : ""} as left`} onClose={onClose}>
+      <div className="wsc-field">
+        <label className="wsc-label">Left date (applied to all selected)</label>
+        <input className="wsc-input" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+      </div>
+      <div style={{ fontSize: 12.5, color: "var(--steel-dim)", marginBottom: 14 }}>
+        They&apos;ll move to the Leavers tab and drop off active tracking.
+      </div>
+      <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+        <button className="wsc-btn" onClick={onClose}>
+          Cancel
+        </button>
+        <button className="wsc-btn wsc-btn-primary" onClick={() => onConfirm(date)}>
+          <Save size={13} /> Confirm
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+function RankGroup({
+  rank,
+  rankLabel,
+  list,
+  selectMode,
+  selected,
+  onToggleOne,
+  onToggleAllInGroup,
+  onEdit,
+  lastActivityByMember,
+  powerByMember,
+}) {
+  const allSelected = list.length > 0 && list.every((m) => selected.has(m.id));
+  return (
+    <div className="wsc-card" style={{ padding: 0, overflow: "hidden", marginBottom: 14 }}>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 10,
+          padding: "12px 16px",
+          borderBottom: "1px solid var(--border-soft)",
+          background: "rgba(11, 22, 36, 0.55)",
+        }}
+      >
+        <RankBadge rank={rank} />
+        {rankLabel && <span style={{ fontSize: 13.5, color: "var(--frost-bright)", fontWeight: 600 }}>{rankLabel}</span>}
+        <span style={{ fontSize: 13, color: "var(--steel-dim)" }}>·</span>
+        <span style={{ fontSize: 12.5, color: "var(--steel-dim)", fontFamily: "var(--font-mono)" }}>
+          {list.length} member{list.length !== 1 ? "s" : ""}
+        </span>
+      </div>
+      <div className="wsc-scroll" style={{ overflowX: "auto" }}>
+        <table className="wsc-table" style={{ tableLayout: "fixed", width: "100%", minWidth: 760 }}>
+          <thead>
+            <tr>
+              {selectMode && (
+                <th style={{ width: 34 }}>
+                  <input
+                    type="checkbox"
+                    className="wsc-checkbox"
+                    checked={allSelected}
+                    onChange={() => onToggleAllInGroup(list)}
+                  />
+                </th>
+              )}
+              <th style={{ width: 205 }}>Name</th>
+              {ROSTER_COLS.map((c) => (
+                <th key={c.key} style={{ width: c.width, textAlign: c.align }}>
+                  {c.label}
+                </th>
+              ))}
+              <th>Notes</th>
+              <th style={{ width: 38 }}></th>
+            </tr>
+          </thead>
+          <tbody>
+            {list.map((m) => {
+              const last = lastActivityByMember[m.id];
+              const power = powerByMember[m.id];
+              return (
+                <tr key={m.id}>
+                  {selectMode && (
+                    <td onClick={(e) => e.stopPropagation()}>
+                      <input
+                        type="checkbox"
+                        className="wsc-checkbox"
+                        checked={selected.has(m.id)}
+                        onChange={() => onToggleOne(m.id)}
+                      />
+                    </td>
+                  )}
+                  <td style={{ fontWeight: 600, cursor: "pointer" }} onClick={() => onEdit(m)}>
+                    {m.name}
+                  </td>
+                  <td style={{ textAlign: "center" }}>
+                    <RoleBadge label={m.customRole} />
+                  </td>
+                  <td style={{ fontFamily: "var(--font-mono)", color: "var(--white)", textAlign: "right" }}>
+                    {power !== undefined && power !== "" ? <span title={fmtNum(power)}>{fmtPower(power)}</span> : "—"}
+                  </td>
+                  <td style={{ color: "var(--steel)", textAlign: "center" }}>
+                    {m.joinDate ? fmtDate(m.joinDate) : "Unknown"}
+                  </td>
+                  <td style={{ color: "var(--steel)", fontFamily: "var(--font-mono)", textAlign: "center" }}>
+                    <TenureLabel joinDate={m.joinDate} />
+                  </td>
+                  <td style={{ color: "var(--steel)", textAlign: "center" }}>
+                    {last ? fmtDate(last) : "No data"}
+                  </td>
+                  <td
+                    style={{
+                      color: "var(--steel-dim)",
+                      whiteSpace: "nowrap",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                    }}
+                    title={m.notes || ""}
+                  >
+                    {m.notes || "—"}
+                  </td>
+                  <td style={{ textAlign: "right", cursor: "pointer" }} onClick={() => onEdit(m)}>
+                    <Pencil size={13} color="var(--steel-dim)" />
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+export function RosterTab({ members, growth, lastActivityByMember, rankLabels, onEdit, onBulkLeave }) {
+  const [query, setQuery] = useState("");
+  const [rankFilter, setRankFilter] = useState("all");
+  const [roleFilter, setRoleFilter] = useState("all");
+  const [selectMode, setSelectMode] = useState(false);
+  const [selected, setSelected] = useState(new Set());
+  const [showBulk, setShowBulk] = useState(false);
+  const roster = members.filter((m) => m.status !== "left");
+
+  const powerByMember = useMemo(() => {
+    const map = {};
+    growth.forEach((g) => {
+      map[g.memberId] = g.power;
+    });
+    return map;
+  }, [growth]);
+
+  const roleOptions = useMemo(() => {
+    const scoped = rankFilter === "all" ? roster : roster.filter((m) => m.rank === rankFilter);
+    const set = new Set();
+    scoped.forEach((m) => splitRoles(m.customRole).forEach((r) => set.add(r)));
+    return [...set].sort();
+  }, [roster, rankFilter]);
+
+  useEffect(() => {
+    if (roleFilter !== "all" && !roleOptions.includes(roleFilter)) setRoleFilter("all");
+  }, [roleOptions, roleFilter]);
+
+  const filtered = roster.filter((m) => {
+    const matchesQuery = matchesSearch(m, query);
+    const matchesRank = rankFilter === "all" || m.rank === rankFilter;
+    const matchesRole = roleFilter === "all" || splitRoles(m.customRole).includes(roleFilter);
+    return matchesQuery && matchesRank && matchesRole;
+  });
+
+  const groups = useMemo(
+    () =>
+      RANKS_DESC.map((rank) => {
+        const list = filtered
+          .filter((m) => m.rank === rank)
+          .slice()
+          .sort((a, b) => {
+            const pa = powerByMember[a.id];
+            const pb = powerByMember[b.id];
+            const na = pa !== undefined && pa !== "" ? Number(pa) : -1;
+            const nb = pb !== undefined && pb !== "" ? Number(pb) : -1;
+            return nb - na;
+          });
+        return { rank, list };
+      }).filter((g) => g.list.length > 0),
+    [filtered, powerByMember]
+  );
+
+  const toggleOne = (id) =>
+    setSelected((s) => {
+      const n = new Set(s);
+      n.has(id) ? n.delete(id) : n.add(id);
+      return n;
+    });
+
+  const toggleAllInGroup = (list) =>
+    setSelected((s) => {
+      const n = new Set(s);
+      const allIn = list.every((m) => n.has(m.id));
+      list.forEach((m) => (allIn ? n.delete(m.id) : n.add(m.id)));
+      return n;
+    });
+
+  const exitSelectMode = () => {
+    setSelectMode(false);
+    setSelected(new Set());
+  };
+
+  return (
+    <div>
+      <div style={{ display: "flex", gap: 10, marginBottom: 14, flexWrap: "wrap", alignItems: "center" }}>
+        <div className="wsc-search" style={{ flex: 1, minWidth: 200 }}>
+          <Search size={14} color="var(--steel-dim)" />
+          <input
+            placeholder="Search name, Game ID, or search tag…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
+        <select
+          className="wsc-select"
+          style={{ width: 135 }}
+          value={rankFilter}
+          onChange={(e) => setRankFilter(e.target.value)}
+        >
+          <option value="all">All ranks</option>
+          {RANKS_DESC.map((r) => (
+            <option key={r} value={r}>
+              {r}
+            </option>
+          ))}
+        </select>
+        <select
+          className="wsc-select"
+          style={{ width: 170 }}
+          value={roleFilter}
+          onChange={(e) => setRoleFilter(e.target.value)}
+        >
+          <option value="all">All roles</option>
+          {roleOptions.map((r) => (
+            <option key={r} value={r}>
+              {r}
+            </option>
+          ))}
+        </select>
+        {!selectMode ? (
+          <button className="wsc-btn wsc-btn-sm" onClick={() => setSelectMode(true)}>
+            <CheckSquare size={13} /> Select
+          </button>
+        ) : (
+          <button className="wsc-btn wsc-btn-sm" onClick={exitSelectMode}>
+            <X size={13} /> Cancel
+          </button>
+        )}
+      </div>
+
+      {selectMode && selected.size > 0 && (
+        <div className="wsc-bulk-bar">
+          <span>{selected.size} selected</span>
+          <button className="wsc-btn wsc-btn-sm" onClick={() => setShowBulk(true)}>
+            <UserX size={12} /> Mark as left
+          </button>
+          <button className="wsc-btn wsc-btn-sm" onClick={() => setSelected(new Set())}>
+            Clear
+          </button>
+        </div>
+      )}
+
+      {roster.length === 0 ? (
+        <div className="wsc-card">
+          <EmptyState title="No members yet" body='Add your first chief with "Add member" above to start the roster.' />
+        </div>
+      ) : groups.length === 0 ? (
+        <div className="wsc-card">
+          <EmptyState title="No matches" body="Try a different search or filter." />
+        </div>
+      ) : (
+        groups.map((g) => (
+          <RankGroup
+            key={g.rank}
+            rank={g.rank}
+            rankLabel={rankLabels?.[g.rank]}
+            list={g.list}
+            selectMode={selectMode}
+            selected={selected}
+            onToggleOne={toggleOne}
+            onToggleAllInGroup={toggleAllInGroup}
+            onEdit={onEdit}
+            lastActivityByMember={lastActivityByMember}
+            powerByMember={powerByMember}
+          />
+        ))
+      )}
+
+      {showBulk && (
+        <BulkLeaveModal
+          count={selected.size}
+          onClose={() => setShowBulk(false)}
+          onConfirm={(date) => {
+            onBulkLeave([...selected], date);
+            setSelected(new Set());
+            setShowBulk(false);
+            exitSelectMode();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+export function LeaversTab({ members, retentionDays, onReactivate, onPurgeNow, onEdit }) {
+  const leavers = members
+    .filter((m) => m.status === "left")
+    .sort((a, b) => (b.leftDate || "").localeCompare(a.leftDate || ""));
+
+  return (
+    <div>
+      <div className="wsc-card" style={{ marginBottom: 14, fontSize: 13, color: "var(--steel)" }}>
+        Members marked &quot;Left alliance&quot; stay here for <b>{retentionDays} days</b> after leaving, then are automatically purged on the next load.
+      </div>
+      <div className="wsc-card" style={{ padding: 0, overflow: "hidden" }}>
+        {leavers.length === 0 ? (
+          <EmptyState
+            title="No former members on file"
+            body='Mark a member as "Left alliance" from the Roster tab to move them here.'
+          />
+        ) : (
+          <div className="wsc-scroll" style={{ overflowX: "auto" }}>
+            <table className="wsc-table">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Game ID</th>
+                  <th>Rank</th>
+                  <th>Role</th>
+                  <th>Time in alliance</th>
+                  <th>Left on</th>
+                  <th>Purges in</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {leavers.map((m) => {
+                  const elapsed = daysAgo(m.leftDate);
+                  const remaining = Math.max(0, retentionDays - elapsed);
+                  return (
+                    <tr key={m.id}>
+                      <td style={{ fontWeight: 600, cursor: "pointer" }} onClick={() => onEdit(m)}>
+                        {m.name}
+                      </td>
+                      <td style={{ color: "var(--steel-dim)", fontFamily: "var(--font-mono)" }}>{m.gameId || "—"}</td>
+                      <td>
+                        <RankBadge rank={m.rank} />
+                      </td>
+                      <td>
+                        <RoleBadge label={m.customRole} />
+                      </td>
+                      <td style={{ fontFamily: "var(--font-mono)" }}>
+                        <TenureLabel joinDate={m.joinDate} endDate={m.leftDate} />
+                      </td>
+                      <td style={{ color: "var(--steel)" }}>{fmtDate(m.leftDate)}</td>
+                      <td
+                        style={{
+                          color: remaining <= 7 ? "var(--amber)" : "var(--steel)",
+                          fontFamily: "var(--font-mono)",
+                        }}
+                      >
+                        {remaining} days
+                      </td>
+                      <td style={{ textAlign: "right" }}>
+                        <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
+                          <button className="wsc-btn wsc-btn-sm" onClick={() => onReactivate(m)}>
+                            <RotateCcw size={12} /> Reactivate
+                          </button>
+                          <button className="wsc-btn wsc-btn-sm wsc-btn-danger" onClick={() => onPurgeNow(m.id)}>
+                            <Trash2 size={12} /> Wipe now
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
