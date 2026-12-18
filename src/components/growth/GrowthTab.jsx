@@ -551,6 +551,7 @@ export function TrackerImportModal({ members, growth, onApply, onUndo, onExportB
 export function GrowthTab({ members, growth, reliability, onEditMember }) {
   const lab = useContext(LabyrinthContext);
   const [query, setQuery] = useState("");
+  const [quickFilter, setQuickFilter] = useState("all");
   const [sortKey, setSortKey] = useState("name");
   const [sortDir, setSortDir] = useState("asc");
 
@@ -570,7 +571,22 @@ export function GrowthTab({ members, growth, reliability, onEditMember }) {
     return map;
   }, [reliability]);
 
-  const filtered = members.filter((m) => matchesSearch(m, query));
+  const isMissingTroops = (m) => {
+    const g = byMember[m.id];
+    return !g || !CLASSES.some((c) => g.classes?.[c.key]?.troopTier || g.classes?.[c.key]?.fcTroopLevel);
+  };
+
+  const flaggedCount = members.filter((m) => reliability[m.id]?.flagged).length;
+  const missingTroopsCount = members.filter(isMissingTroops).length;
+  const noLabCount = members.filter((m) => !lab[m.id]).length;
+
+  const filtered = members.filter((m) => {
+    if (!matchesSearch(m, query)) return false;
+    if (quickFilter === "flagged") return !!reliability[m.id]?.flagged;
+    if (quickFilter === "missing_troops") return isMissingTroops(m);
+    if (quickFilter === "no_lab") return !lab[m.id];
+    return true;
+  });
 
   const sortValue = (m) => {
     const g = byMember[m.id];
@@ -629,9 +645,28 @@ export function GrowthTab({ members, growth, reliability, onEditMember }) {
         </div>
       ) : (
         <>
-          <div className="wsc-search" style={{ marginBottom: 14, maxWidth: 340 }}>
-            <Search size={14} color="var(--steel-dim)" />
-            <input placeholder="Search a player or tag…" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <div style={{ display: "flex", gap: 10, alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", marginBottom: 14 }}>
+            <div className="wsc-search" style={{ flex: 1, minWidth: 200, maxWidth: 340 }}>
+              <Search size={14} color="var(--steel-dim)" />
+              <input placeholder="Search a player or tag…" value={query} onChange={(e) => setQuery(e.target.value)} />
+            </div>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              {[
+                ["all", `All (${members.length})`],
+                ["flagged", `Flagged (${flaggedCount})`],
+                ["missing_troops", `Missing FC/T12 (${missingTroopsCount})`],
+                ["no_lab", `No Labyrinth (${noLabCount})`],
+              ].map(([k, lbl]) => (
+                <button
+                  key={k}
+                  type="button"
+                  className={`wsc-chip ${quickFilter === k ? "active" : ""}`}
+                  onClick={() => setQuickFilter(k)}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
           </div>
           <div className="wsc-card" style={{ padding: 0, overflow: "hidden" }}>
             <div style={{ padding: "11px 16px", fontSize: 12.5, color: "var(--steel-dim)", borderBottom: "1px solid var(--border-soft)" }}>

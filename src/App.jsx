@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { LogOut, Plus, Settings, Snowflake, Upload } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { LogOut, Plus, RefreshCw, Search, Settings, Snowflake, Upload } from "lucide-react";
 import { supabase } from "./supabaseClient.js";
 import Login from "./Login.jsx";
 import "./styles/theme.css";
@@ -36,8 +36,11 @@ import {
   exportSummaryExcel,
 } from "./lib/excelExports.js";
 import { exportBackupJson, importBackupJson } from "./lib/backup.js";
+import { exportCanyonPng, exportFoundryPng } from "./lib/pngExports.js";
 
 import { BottomNav, Sidebar } from "./components/common/Navigation.jsx";
+import { MemberDrawer } from "./components/common/MemberDrawer.jsx";
+import { QuickSearchModal } from "./components/common/QuickSearchModal.jsx";
 import { ToastStack } from "./components/common/UI.jsx";
 import { Dashboard } from "./components/dashboard/Dashboard.jsx";
 import { LeaversTab, MemberModal, RosterTab } from "./components/roster/RosterTab.jsx";
@@ -75,7 +78,11 @@ export default function App() {
   const [openPlanRequest, setOpenPlanRequest] = useState(null);
   const [showImport, setShowImport] = useState(false);
   const [growthPreset, setGrowthPreset] = useState(null);
+  const [inspectMember, setInspectMember] = useState(null);
+  const [showQuickSearch, setShowQuickSearch] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [toasts, setToasts] = useState([]);
+  const lastFetchedRef = useRef(0);
 
   const dismissToast = useCallback((id) => setToasts((prev) => prev.filter((t) => t.id !== id)), []);
   const notify = useCallback((message, tone = "info") => {
@@ -94,57 +101,79 @@ export default function App() {
     return () => sub.subscription.unsubscribe();
   }, []);
 
+  const userId = session?.user?.id || null;
+
+  const loadAll = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) {
+      setLoading(true);
+      setLoadError("");
+    } else {
+      setRefreshing(true);
+    }
+    try {
+      const data = await fetchAllData();
+      const retention = data.config.leaverRetentionDays ?? 90;
+      const purgedIds = data.members
+        .filter((m) => m.status === "left" && daysAgo(m.leftDate) > retention)
+        .map((m) => m.id);
+      let finalMembers = data.members;
+      let finalGrowth = data.growth;
+      let finalPart = data.participation;
+      if (purgedIds.length > 0) {
+        await supabase.from("members").delete().in("id", purgedIds);
+        finalMembers = data.members.filter((m) => !purgedIds.includes(m.id));
+        finalGrowth = data.growth.filter((g) => !purgedIds.includes(g.memberId));
+        finalPart = data.participation.filter((p) => !purgedIds.includes(p.memberId));
+      }
+      setConfig(data.config);
+      setMembers(finalMembers);
+      setGrowth(finalGrowth);
+      setEvents(data.events);
+      setParticipation(finalPart);
+      setCanyonAssignments(data.canyonAssignments);
+      setFoundryAssignments(data.foundryAssignments);
+      setCustomAssignments(data.customAssignments);
+      lastFetchedRef.current = Date.now();
+      return true;
+    } catch (err) {
+      console.error("Failed to load alliance data:", err);
+      if (!silent) setLoadError(err?.message || "Failed to load data. Check your connection and try refreshing.");
+      else notify(`Couldn't refresh data: ${err?.message || "network error"}`, "error");
+      return false;
+    } finally {
+      if (!silent) setLoading(false);
+      else setRefreshing(false);
+    }
+  }, [notify]);
+
   useEffect(() => {
     const onVisible = () => {
-      if (document.visibilityState === "visible") window.dispatchEvent(new Event("resize"));
+      if (document.visibilityState === "visible") {
+        window.dispatchEvent(new Event("resize"));
+        if (userId && lastFetchedRef.current && Date.now() - lastFetchedRef.current > 5 * 60 * 1000) {
+          loadAll({ silent: true });
+        }
+      }
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
-  }, []);
+  }, [userId, loadAll]);
 
-  const userId = session?.user?.id || null;
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setShowQuickSearch((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   useEffect(() => {
     if (!userId) return;
-    let cancelled = false;
-    (async () => {
-      setLoading(true);
-      setLoadError("");
-      try {
-        const data = await fetchAllData();
-        const retention = data.config.leaverRetentionDays ?? 90;
-        const purgedIds = data.members
-          .filter((m) => m.status === "left" && daysAgo(m.leftDate) > retention)
-          .map((m) => m.id);
-        let finalMembers = data.members;
-        let finalGrowth = data.growth;
-        let finalPart = data.participation;
-        if (purgedIds.length > 0) {
-          await supabase.from("members").delete().in("id", purgedIds);
-          finalMembers = data.members.filter((m) => !purgedIds.includes(m.id));
-          finalGrowth = data.growth.filter((g) => !purgedIds.includes(g.memberId));
-          finalPart = data.participation.filter((p) => !purgedIds.includes(p.memberId));
-        }
-        if (cancelled) return;
-        setConfig(data.config);
-        setMembers(finalMembers);
-        setGrowth(finalGrowth);
-        setEvents(data.events);
-        setParticipation(finalPart);
-        setCanyonAssignments(data.canyonAssignments);
-        setFoundryAssignments(data.foundryAssignments);
-        setCustomAssignments(data.customAssignments);
-      } catch (err) {
-        console.error("Failed to load alliance data:", err);
-        if (!cancelled) setLoadError(err?.message || "Failed to load data. Check your connection and try refreshing.");
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [userId]);
+    loadAll({ silent: false });
+  }, [userId, loadAll]);
 
   const reliability = useMemo(() => computeReliability(participation, events, todayStr()), [participation, events]);
   const labyrinthRanks = useMemo(() => computeLabyrinthRanks(growth, members), [growth, members]);
@@ -464,6 +493,19 @@ export default function App() {
     [members, notify]
   );
 
+  const exportCanyonImage = useCallback(
+    async (assignment) => {
+      try {
+        await exportCanyonPng(assignment, members, config.allianceName);
+        notify("Canyon PNG graphic downloaded.", "ok");
+      } catch (err) {
+        console.error("Canyon PNG export failed:", err);
+        notify(`Couldn't export PNG: ${err.message}`, "error");
+      }
+    },
+    [members, config.allianceName, notify]
+  );
+
   const createFoundryAssignment = useCallback(
     async (a, eventId) => {
       const { data, error } = await supabase.from("foundry_assignments").insert(foundryToRow(a)).select().single();
@@ -561,6 +603,19 @@ export default function App() {
       }
     },
     [members, notify]
+  );
+
+  const exportFoundryImage = useCallback(
+    async (assignment) => {
+      try {
+        await exportFoundryPng(assignment, members, config.allianceName);
+        notify("Foundry PNG graphic downloaded.", "ok");
+      } catch (err) {
+        console.error("Foundry PNG export failed:", err);
+        notify(`Couldn't export PNG: ${err.message}`, "error");
+      }
+    },
+    [members, config.allianceName, notify]
   );
 
   const createCustomAssignment = useCallback(
@@ -704,6 +759,40 @@ export default function App() {
   const setScore = useCallback((eventId, memberId, score) => upsertParticipation(eventId, memberId, { score }), [upsertParticipation]);
   const setNote = useCallback((eventId, memberId, note) => upsertParticipation(eventId, memberId, { note }), [upsertParticipation]);
   const setRole = useCallback((eventId, memberId, role) => upsertParticipation(eventId, memberId, { role }), [upsertParticipation]);
+
+  const markAllJoinersAttended = useCallback(
+    async (eventId, memberIds) => {
+      if (!memberIds || memberIds.length === 0) return;
+      const rows = memberIds.map((memberId) => {
+        const existing = participation.find((p) => p.eventId === eventId && p.memberId === memberId);
+        const merged = existing
+          ? { ...existing, attended: true, durationStatus: existing.durationStatus || "full" }
+          : { eventId, memberId, signedUp: true, attended: true, durationStatus: "full", role: "joiner", score: "", note: "" };
+        return partToRow(merged);
+      });
+      const { data, error } = await supabase
+        .from("participation")
+        .upsert(rows, { onConflict: "event_id,member_id" })
+        .select();
+      if (error) {
+        console.error("Failed to mark all attended:", error);
+        notify(`Couldn't update attendance: ${error.message}`, "error");
+        return;
+      }
+      const savedRows = (data || []).map(rowToPart);
+      const savedByKey = new Map(savedRows.map((r) => [`${r.eventId}:${r.memberId}`, r]));
+      setParticipation((prev) => {
+        const next = prev.map((p) => savedByKey.get(`${p.eventId}:${p.memberId}`) || p);
+        const existingKeys = new Set(prev.map((p) => `${p.eventId}:${p.memberId}`));
+        savedRows.forEach((r) => {
+          if (!existingKeys.has(`${r.eventId}:${r.memberId}`)) next.push(r);
+        });
+        return next;
+      });
+      notify(`Marked ${memberIds.length} member${memberIds.length !== 1 ? "s" : ""} attended.`, "ok");
+    },
+    [participation, notify]
+  );
 
   const importFromPlan = useCallback(
     async (event, plan) => {
@@ -850,6 +939,26 @@ export default function App() {
                 </div>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <button
+                  className="wsc-btn wsc-btn-icon"
+                  onClick={() => setShowQuickSearch(true)}
+                  aria-label="Quick search (Ctrl+K)"
+                  title="Quick search member (Ctrl+K)"
+                >
+                  <Search size={15} />
+                </button>
+                <button
+                  className="wsc-btn wsc-btn-icon"
+                  disabled={refreshing}
+                  onClick={async () => {
+                    const ok = await loadAll({ silent: true });
+                    if (ok) notify("Synced latest data.", "ok");
+                  }}
+                  aria-label="Refresh alliance data"
+                  title="Refresh latest data (multi-officer sync)"
+                >
+                  <RefreshCw size={15} className={refreshing ? "wsc-spin" : ""} />
+                </button>
                 {tab === "dashboard" && (
                   <button className="wsc-btn wsc-btn-sm" onClick={() => setShowConfig(true)} aria-label="Settings">
                     <Settings size={14} /> Settings &amp; Exports
@@ -890,7 +999,8 @@ export default function App() {
               </div>
             </div>
 
-            <div className="wsc-body wsc-scroll">
+            <div className="wsc-body wsc-scroll" key={tab}>
+              <div className="wsc-view-enter">
               {tab === "dashboard" && (
                 <Dashboard
                   members={members}
@@ -899,6 +1009,7 @@ export default function App() {
                   participation={participation}
                   reliability={reliability}
                   onOpenEvent={(ev) => setOpenEvent(ev)}
+                  onInspectMember={(m) => setInspectMember(m)}
                 />
               )}
               {tab === "roster" && (
@@ -908,6 +1019,7 @@ export default function App() {
                   lastActivityByMember={lastActivityByMember}
                   rankLabels={config.rankLabels}
                   onEdit={(m) => setMemberModal(m)}
+                  onInspectMember={(m) => setInspectMember(m)}
                   onBulkLeave={bulkMarkLeft}
                 />
               )}
@@ -947,10 +1059,12 @@ export default function App() {
                   onCreateCanyon={createCanyonAssignment}
                   onChangeCanyonSeats={changeCanyonSeats}
                   onExportCanyon={exportCanyonAssignment}
+                  onExportCanyonPng={exportCanyonImage}
                   onDeleteCanyon={deleteCanyonAssignment}
                   onCreateFoundry={createFoundryAssignment}
                   onChangeFoundrySeats={changeFoundrySeats}
                   onExportFoundry={exportFoundryAssignment}
+                  onExportFoundryPng={exportFoundryImage}
                   onDeleteFoundry={deleteFoundryAssignment}
                   onCreateCustom={createCustomAssignment}
                   onChangeCustomTeams={changeCustomTeams}
@@ -959,6 +1073,7 @@ export default function App() {
                   onBulkDeletePlans={bulkDeletePlans}
                 />
               )}
+              </div>
             </div>
           </div>
 
@@ -1020,6 +1135,7 @@ export default function App() {
             <EventDetail
               event={events.find((e) => e.id === openEvent.id) || openEvent}
               members={members}
+              growth={growth}
               participation={participation}
               canyonAssignments={canyonAssignments}
               foundryAssignments={foundryAssignments}
@@ -1027,6 +1143,7 @@ export default function App() {
               onDelete={deleteEvent}
               onToggleSignUp={toggleSignUp}
               onToggleAttend={toggleAttend}
+              onMarkAllJoinersAttended={markAllJoinersAttended}
               onSetDuration={setDuration}
               onScore={setScore}
               onNote={setNote}
@@ -1034,6 +1151,27 @@ export default function App() {
               onImportFromPlan={importFromPlan}
               onCreatePlan={createPlanFromEvent}
               onOpenPlan={openPlan}
+            />
+          )}
+
+          {inspectMember && (
+            <MemberDrawer
+              member={members.find((m) => m.id === inspectMember.id) || inspectMember}
+              growth={growth}
+              events={events}
+              participation={participation}
+              onClose={() => setInspectMember(null)}
+              onEditRoster={(m) => setMemberModal(m)}
+              onEditGrowth={(id) => openGrowthFor(id)}
+            />
+          )}
+
+          {showQuickSearch && (
+            <QuickSearchModal
+              members={members}
+              growth={growth}
+              onSelectMember={(m) => setInspectMember(m)}
+              onClose={() => setShowQuickSearch(false)}
             />
           )}
 

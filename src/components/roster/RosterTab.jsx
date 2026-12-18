@@ -204,6 +204,7 @@ function RankGroup({
   onToggleOne,
   onToggleAllInGroup,
   onEdit,
+  onInspectMember,
   lastActivityByMember,
   powerByMember,
 }) {
@@ -267,7 +268,10 @@ function RankGroup({
                       />
                     </td>
                   )}
-                  <td style={{ fontWeight: 600, cursor: "pointer" }} onClick={() => onEdit(m)}>
+                  <td
+                    style={{ fontWeight: 600, cursor: "pointer" }}
+                    onClick={() => (onInspectMember ? onInspectMember(m) : onEdit(m))}
+                  >
                     {m.name}
                   </td>
                   <td style={{ textAlign: "center" }}>
@@ -309,10 +313,11 @@ function RankGroup({
   );
 }
 
-export function RosterTab({ members, growth, lastActivityByMember, rankLabels, onEdit, onBulkLeave }) {
+export function RosterTab({ members, growth, lastActivityByMember, rankLabels, onEdit, onInspectMember, onBulkLeave }) {
   const [query, setQuery] = useState("");
   const [rankFilter, setRankFilter] = useState("all");
   const [roleFilter, setRoleFilter] = useState("all");
+  const [quickFilter, setQuickFilter] = useState("all");
   const [selectMode, setSelectMode] = useState(false);
   const [selected, setSelected] = useState(new Set());
   const [showBulk, setShowBulk] = useState(false);
@@ -341,8 +346,15 @@ export function RosterTab({ members, growth, lastActivityByMember, rankLabels, o
     const matchesQuery = matchesSearch(m, query);
     const matchesRank = rankFilter === "all" || m.rank === rankFilter;
     const matchesRole = roleFilter === "all" || splitRoles(m.customRole).includes(roleFilter);
-    return matchesQuery && matchesRank && matchesRole;
+    const matchesQuick =
+      quickFilter === "all" ||
+      (quickFilter === "no_id" && !m.gameId) ||
+      (quickFilter === "no_role" && !m.customRole);
+    return matchesQuery && matchesRank && matchesRole && matchesQuick;
   });
+
+  const missingIdCount = roster.filter((m) => !m.gameId).length;
+  const missingRoleCount = roster.filter((m) => !m.customRole).length;
 
   const groups = useMemo(
     () =>
@@ -430,6 +442,23 @@ export function RosterTab({ members, growth, lastActivityByMember, rankLabels, o
         )}
       </div>
 
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 14 }}>
+        {[
+          ["all", `All (${roster.length})`],
+          ["no_id", `Missing Game ID (${missingIdCount})`],
+          ["no_role", `Missing Role (${missingRoleCount})`],
+        ].map(([k, lbl]) => (
+          <button
+            key={k}
+            type="button"
+            className={`wsc-chip ${quickFilter === k ? "active" : ""}`}
+            onClick={() => setQuickFilter(k)}
+          >
+            {lbl}
+          </button>
+        ))}
+      </div>
+
       {selectMode && selected.size > 0 && (
         <div className="wsc-bulk-bar">
           <span>{selected.size} selected</span>
@@ -462,6 +491,7 @@ export function RosterTab({ members, growth, lastActivityByMember, rankLabels, o
             onToggleOne={toggleOne}
             onToggleAllInGroup={toggleAllInGroup}
             onEdit={onEdit}
+            onInspectMember={onInspectMember}
             lastActivityByMember={lastActivityByMember}
             powerByMember={powerByMember}
           />

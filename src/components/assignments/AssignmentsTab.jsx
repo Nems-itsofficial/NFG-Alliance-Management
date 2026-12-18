@@ -1,5 +1,5 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
-import { CheckSquare, Copy, Download, Plus, Save, Sparkles, Trash2, X } from "lucide-react";
+import { CheckSquare, Copy, Download, Image as ImageIcon, Plus, Save, Sparkles, Trash2, X } from "lucide-react";
 import { CANYON_TEAMS, FOUNDRY_BUILDINGS, FOUNDRY_PHASES } from "../../lib/constants.js";
 import { detectLegion, fmtDate, matchesSearch, planTypeOf, todayStr, uid } from "../../lib/formatters.js";
 import {
@@ -160,6 +160,7 @@ function CanyonEditor({
   pool,
   onChangeSeats,
   onExport,
+  onExportPng,
   onCopyDiscord,
   onDelete,
   onBack,
@@ -245,6 +246,9 @@ function CanyonEditor({
           >
             <Copy size={13} /> Copy Discord
           </button>
+          <button className="wsc-btn wsc-btn-sm" onClick={onExportPng} title="Download a high-res PNG lineup graphic for Discord">
+            <ImageIcon size={13} /> Export PNG
+          </button>
           <button className="wsc-btn wsc-btn-sm wsc-btn-danger" onClick={onDelete}>
             <Trash2 size={12} /> Delete
           </button>
@@ -318,6 +322,7 @@ function FoundryEditor({
   pool,
   onChangeSeats,
   onExport,
+  onExportPng,
   onCopyDiscord,
   onDelete,
   onBack,
@@ -381,6 +386,9 @@ function FoundryEditor({
             onClick={() => onCopyDiscord(formatFoundryDiscord(assignment, members))}
           >
             <Copy size={13} /> Copy Discord
+          </button>
+          <button className="wsc-btn wsc-btn-sm" onClick={onExportPng} title="Download a high-res PNG lineup graphic for Discord">
+            <ImageIcon size={13} /> Export PNG
           </button>
           <button className="wsc-btn wsc-btn-sm wsc-btn-danger" onClick={onDelete}>
             <Trash2 size={12} /> Delete
@@ -710,10 +718,12 @@ export function AssignmentsTab({
   onCreateCanyon,
   onChangeCanyonSeats,
   onExportCanyon,
+  onExportCanyonPng,
   onDeleteCanyon,
   onCreateFoundry,
   onChangeFoundrySeats,
   onExportFoundry,
+  onExportFoundryPng,
   onDeleteFoundry,
   onCreateCustom,
   onChangeCustomTeams,
@@ -781,6 +791,7 @@ export function AssignmentsTab({
         pool={poolFor("canyon", openCanyon)}
         onChangeSeats={(seats) => onChangeCanyonSeats(openCanyon.id, seats)}
         onExport={() => onExportCanyon(openCanyon)}
+        onExportPng={() => onExportCanyonPng(openCanyon)}
         onCopyDiscord={onCopyDiscord}
         onDelete={() => confirmDeleteOne("canyon", openCanyon)}
         onBack={() => setOpenCanyonId(null)}
@@ -796,6 +807,7 @@ export function AssignmentsTab({
         pool={poolFor("foundry", openFoundry)}
         onChangeSeats={(seats) => onChangeFoundrySeats(openFoundry.id, seats)}
         onExport={() => onExportFoundry(openFoundry)}
+        onExportPng={() => onExportFoundryPng(openFoundry)}
         onCopyDiscord={onCopyDiscord}
         onDelete={() => confirmDeleteOne("foundry", openFoundry)}
         onBack={() => setOpenFoundryId(null)}

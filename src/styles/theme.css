@@ -738,6 +738,8 @@
 
 /* ---------- Hero Power Banner ---------- */
 .wsc-power-hero {
+  position: relative;
+  overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -746,11 +748,25 @@
   padding: 22px 26px;
   border-radius: 16px;
   background:
-    radial-gradient(ellipse 60% 100% at 95% 50%, rgba(111, 203, 234, 0.16), transparent 70%),
-    linear-gradient(135deg, rgba(20, 42, 66, 0.94), rgba(12, 24, 40, 0.94));
-  border: 1px solid rgba(111, 203, 234, 0.3);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 12px 32px rgba(0, 0, 0, 0.32);
+    radial-gradient(ellipse 65% 110% at 95% 40%, rgba(111, 203, 234, 0.2), transparent 68%),
+    linear-gradient(135deg, rgba(20, 42, 66, 0.94), rgba(11, 23, 39, 0.95));
+  border: 1px solid rgba(111, 203, 234, 0.34);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 14px 36px rgba(0, 0, 0, 0.34);
   margin-bottom: 16px;
+}
+
+.wsc-power-hero::before {
+  content: "";
+  position: absolute;
+  inset: -40% -20%;
+  background: linear-gradient(115deg, transparent 42%, rgba(151, 224, 248, 0.08) 50%, transparent 58%);
+  animation: wscFrostSweep 9s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes wscFrostSweep {
+  0%, 100% { transform: translateX(-28%); opacity: 0.4; }
+  50% { transform: translateX(28%); opacity: 0.95; }
 }
 
 .wsc-power-icon {
@@ -874,8 +890,99 @@
 .wsc-progress-fill {
   height: 100%;
   border-radius: 99px;
-  background: linear-gradient(90deg, var(--frost-dim), var(--frost-bright));
+  background: linear-gradient(90deg, var(--frost-dim), var(--frost-bright), var(--frost));
+  background-size: 200% 100%;
+  animation: wscBarGlow 5s ease infinite;
   transition: width 0.25s ease;
+}
+
+@keyframes wscBarGlow {
+  0%, 100% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+}
+
+/* ---------- View Transitions, Filter Chips, Drawer & Spin ---------- */
+@keyframes wscFadeIn {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.wsc-view-enter {
+  animation: wscFadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes wscSpin {
+  to { transform: rotate(360deg); }
+}
+
+.wsc-spin {
+  animation: wscSpin 0.85s linear infinite;
+}
+
+.wsc-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  background: rgba(12, 23, 38, 0.78);
+  color: var(--steel);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: var(--font-body);
+  transition: all 0.14s ease;
+}
+
+.wsc-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--white);
+}
+
+.wsc-chip.active {
+  background: rgba(111, 203, 234, 0.16);
+  border-color: var(--frost);
+  color: var(--frost-bright);
+  box-shadow: 0 0 12px rgba(111, 203, 234, 0.18);
+}
+
+@keyframes wscDrawerIn {
+  from { opacity: 0; transform: translateX(28px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+.wsc-drawer-wrap {
+  position: fixed;
+  inset: 0;
+  background: rgba(3, 8, 15, 0.68);
+  backdrop-filter: blur(6px);
+  display: flex;
+  justify-content: flex-end;
+  z-index: 60;
+}
+
+.wsc-drawer {
+  width: 100%;
+  max-width: 440px;
+  height: 100%;
+  background: linear-gradient(180deg, #122337, #0B1624);
+  border-left: 1px solid var(--border-strong);
+  padding: 22px 22px 30px;
+  overflow-y: auto;
+  box-shadow: -16px 0 48px rgba(0, 0, 0, 0.6);
+  animation: wscDrawerIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wsc-power-hero::before,
+  .wsc-progress-fill,
+  .wsc-view-enter,
+  .wsc-modal,
+  .wsc-drawer,
+  .wsc-toast {
+    animation: none !important;
+  }
 }
 
 @media (max-width: 980px) {

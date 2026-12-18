@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { Check, Pencil, Plus, Save, Search, Trash2, Users, X } from "lucide-react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { Check, CheckCheck, Pencil, Plus, Save, Search, Trash2, Users, X } from "lucide-react";
 import { DURATION_LABELS, EVENT_TYPES } from "../../lib/constants.js";
 import {
   detectLegion,
@@ -13,7 +13,8 @@ import {
 } from "../../lib/formatters.js";
 import { attendedEventIds, isEventFinal } from "../../lib/reliability.js";
 import { allSeatedMemberIds } from "../../lib/seats.js";
-import { EmptyState, MemberTrend, Modal, ModeBadge, RolePill } from "../common/UI.jsx";
+import { LabyrinthContext } from "../../context/AppContexts.jsx";
+import { EmptyState, LabyrinthTag, MemberTrend, Modal, ModeBadge, RolePill } from "../common/UI.jsx";
 
 export function EventModal({ onClose, onSave, canyonAssignments, foundryAssignments }) {
   const [type, setType] = useState(EVENT_TYPES[0]);
@@ -217,6 +218,7 @@ function AddParticipantPicker({ members, excludeIds, onAdd }) {
 export function EventDetail({
   event,
   members,
+  growth,
   participation,
   canyonAssignments,
   foundryAssignments,
@@ -224,6 +226,7 @@ export function EventDetail({
   onDelete,
   onToggleSignUp,
   onToggleAttend,
+  onMarkAllJoinersAttended,
   onSetDuration,
   onSetRole,
   onScore,
@@ -232,9 +235,21 @@ export function EventDetail({
   onCreatePlan,
   onOpenPlan,
 }) {
+  const lab = useContext(LabyrinthContext);
   const [creating, setCreating] = useState(false);
+  const [markingAll, setMarkingAll] = useState(false);
+  const [sortBy, setSortBy] = useState("role_lab");
   const isBattle = event.mode === "strategy";
   const hasRoles = usesRoles(event.type);
+
+  const powerById = useMemo(() => {
+    const map = {};
+    (growth || []).forEach((g) => {
+      map[g.memberId] = g.power !== "" && g.power != null ? Number(g.power) : -1;
+    });
+    return map;
+  }, [growth]);
+
   const partMap = {};
   participation
     .filter((p) => p.eventId === event.id)
@@ -246,10 +261,49 @@ export function EventDetail({
       .filter(([, p]) => p.signedUp)
       .map(([id]) => id)
   );
-  const addedMembers = members.filter((m) => participantIds.has(m.id));
+  const addedMembers = useMemo(() => {
+    const list = members.filter((m) => participantIds.has(m.id));
+    const roleRank = (m) => (hasRoles && partMap[m.id]?.role === "sub" ? 1 : 0);
+    return list.sort((a, b) => {
+      if (sortBy === "role_lab") {
+        const rr = roleRank(a) - roleRank(b);
+        if (rr !== 0) return rr;
+        const la = lab[a.id]?.rank ?? Infinity;
+        const lb = lab[b.id]?.rank ?? Infinity;
+        if (la !== lb) return la - lb;
+        return (powerById[b.id] ?? -1) - (powerById[a.id] ?? -1) || a.name.localeCompare(b.name);
+      }
+      if (sortBy === "power") {
+        const rr = roleRank(a) - roleRank(b);
+        if (rr !== 0) return rr;
+        return (powerById[b.id] ?? -1) - (powerById[a.id] ?? -1) || a.name.localeCompare(b.name);
+      }
+      if (sortBy === "attendance") {
+        const aa = partMap[a.id]?.attended ? 1 : 0;
+        const ab = partMap[b.id]?.attended ? 1 : 0;
+        if (aa !== ab) return aa - ab; // un-attended / no-shows first for fast post-battle review
+        return roleRank(a) - roleRank(b) || a.name.localeCompare(b.name);
+      }
+      return roleRank(a) - roleRank(b) || a.name.localeCompare(b.name);
+    });
+  }, [members, participation, event.id, sortBy, hasRoles, lab, powerById]);
+
   const attendedCount = addedMembers.filter((m) => partMap[m.id]?.attended).length;
   const subCount = hasRoles ? addedMembers.filter((m) => partMap[m.id]?.role === "sub").length : 0;
   const joinerCount = addedMembers.length - subCount;
+  const unattendedJoinerIds = addedMembers
+    .filter((m) => !(hasRoles && partMap[m.id]?.role === "sub") && !partMap[m.id]?.attended)
+    .map((m) => m.id);
+
+  const handleMarkAllJoiners = async () => {
+    if (markingAll || unattendedJoinerIds.length === 0) return;
+    setMarkingAll(true);
+    try {
+      await onMarkAllJoinersAttended(event.id, unattendedJoinerIds);
+    } finally {
+      setMarkingAll(false);
+    }
+  };
 
   const handleDelete = () => {
     if (
@@ -357,22 +411,58 @@ export function EventDetail({
               <Users size={12} /> Sync seated ({missingFromEvent})
             </button>
           )}
+          {unattendedJoinerIds.length > 0 && (
+            <button
+              className="wsc-btn wsc-btn-sm"
+              disabled={markingAll}
+              onClick={handleMarkAllJoiners}
+              title="Ticks all signed-up Joiners as attended so you only need to untick no-shows"
+            >
+              <CheckCheck size={13} color="var(--success)" />{" "}
+              {markingAll ? "Marking…" : `Mark ${hasRoles ? "Joiners" : "all"} attended (${unattendedJoinerIds.length})`}
+            </button>
+          )}
           <button className="wsc-btn wsc-btn-sm wsc-btn-danger" onClick={handleDelete}>
             <Trash2 size={12} /> Delete
           </button>
         </div>
       </div>
 
-      <AddParticipantPicker
-        members={members}
-        excludeIds={participantIds}
-        onAdd={(id) => onToggleSignUp(event.id, id, true)}
-      />
+      <div style={{ display: "flex", gap: 10, alignItems: "center", marginBottom: 10, flexWrap: "wrap" }}>
+        <div style={{ flex: 1, minWidth: 220 }}>
+          <AddParticipantPicker
+            members={members}
+            excludeIds={participantIds}
+            onAdd={(id) => onToggleSignUp(event.id, id, true)}
+          />
+        </div>
+        {addedMembers.length > 1 && (
+          <div className="wsc-tabs" style={{ marginBottom: 12 }}>
+            {[
+              ["role_lab", "Role · Lab"],
+              ["power", "Power"],
+              ["attendance", "Unattended"],
+              ["name", "Name"],
+            ].map(([k, lbl]) => (
+              <button
+                key={k}
+                type="button"
+                className={`wsc-tab ${sortBy === k ? "active" : ""}`}
+                style={{ padding: "5px 10px", fontSize: 11.5 }}
+                onClick={() => setSortBy(k)}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
 
       <div className="wsc-scroll wsc-modal-flex-scroll" style={{ overflowX: "auto" }}>
-        <table className="wsc-table" style={{ minWidth: 600 }}>
+        <table className="wsc-table" style={{ minWidth: 620 }}>
           <thead>
             <tr>
+              <th style={{ width: 32 }}>#</th>
               <th>Member</th>
               <th>{isBattle ? "Attended" : "Participated"}</th>
               <th>Duration</th>
@@ -392,7 +482,7 @@ export function EventDetail({
                 </td>
               </tr>
             ) : (
-              addedMembers.map((m) => {
+              addedMembers.map((m, idx) => {
                 const p = partMap[m.id];
                 const isSub = hasRoles && p?.role === "sub";
                 const noShow = !p?.attended;
@@ -400,9 +490,13 @@ export function EventDetail({
                 const accent = isBattle ? "var(--success)" : "var(--frost)";
                 return (
                   <tr key={m.id}>
+                    <td style={{ color: "var(--steel-dim)", fontFamily: "var(--font-mono)", fontSize: 12 }}>
+                      {idx + 1}
+                    </td>
                     <td>
-                      {m.name}
-                      <span style={{ marginLeft: 8 }}>
+                      <span style={{ fontWeight: 600 }}>{m.name}</span>
+                      <span style={{ marginLeft: 6 }}>
+                        <LabyrinthTag id={m.id} />
                         <MemberTrend id={m.id} />
                       </span>
                       {hasRoles && (
