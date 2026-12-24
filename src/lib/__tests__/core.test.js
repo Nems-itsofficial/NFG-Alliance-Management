@@ -25,6 +25,7 @@ import {
 } from "../seats.js";
 import { formatCanyonDiscord, formatFoundryDiscord } from "../discordFormat.js";
 import {
+  BEAR_PRESETS,
   BEAR_SORT_KEYS,
   autoFillBearMap,
   buildOccupancyMap,
@@ -33,6 +34,8 @@ import {
   cityMatchesTrapFilter,
   compareMembersForBear,
   formatGameXY,
+  getNfg713Slots,
+  packCitySlotsAroundTraps,
   parseBearProfilePaste,
   parseBearScore,
   tileKey,
@@ -288,7 +291,8 @@ describe("bear map engine, NFG 4-trap presets & 3-key cascading multi-sort", () 
     expect(BEAR_SORT_KEYS.map((k) => k.key)).toEqual(["rally_score", "labyrinth", "power"]);
   });
 
-  it("builds calibrated NFG State 713 30x24 preset with real coords, BT2/BT1/SIN1, Lake, Iron mine & collision enforcement", () => {
+  it("offers only 2 clean map choices (NFG State 713 Template & New Blank Map) and packs 125 zero-gap NFG slots cleanly", () => {
+    expect(BEAR_PRESETS.map((p) => p.id)).toEqual(["nfg_713", "blank"]);
     const cfg = buildPresetConfig("nfg_713");
     expect(cfg.width).toBe(30);
     expect(cfg.height).toBe(24);
@@ -301,12 +305,22 @@ describe("bear map engine, NFG 4-trap presets & 3-key cascading multi-sort", () 
     expect(formatGameXY(9, 5, cfg)).toBe("X:542 Y:431");
     expect(formatGameXY(21, 5, cfg)).toBe("X:554 Y:431");
 
+    // All 125 NFG blueprint slots pack with zero collisions and zero random gaps
+    expect(getNfg713Slots()).toHaveLength(125);
+    const packed = packCitySlotsAroundTraps(cfg, { maxSlots: 125 });
+    expect(packed).toHaveLength(125);
+
+    // Blank map also packs cleanly on a consistent parity grid with zero 1-tile slivers
+    const blank = buildPresetConfig("blank");
+    const blankPacked = packCitySlotsAroundTraps(blank, { maxSlots: 60 });
+    expect(blankPacked).toHaveLength(60);
+    const parities = new Set(blankPacked.map((c) => `${c.x % 2},${c.y % 2}`));
+    expect(parities.size).toBe(1);
+
     const occ = buildOccupancyMap(cfg);
-    // Cannot place a 2x2 city directly on top of BT1 (19,8), Iron mine (9,16), or Lake (26,0)
     expect(canPlaceRect(cfg, 19, 8, 2, 2, { occ })).toBe(false);
     expect(canPlaceRect(cfg, 9, 16, 2, 2, { occ })).toBe(false);
     expect(canPlaceRect(cfg, 26, 0, 2, 2, { occ })).toBe(false);
-    // Can place in open space north of BT1 (19,6)
     expect(canPlaceRect(cfg, 19, 6, 2, 2, { occ })).toBe(true);
   });
 

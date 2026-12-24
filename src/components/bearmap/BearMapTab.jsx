@@ -3,7 +3,9 @@ import {
   ArrowDown,
   ArrowUp,
   Copy,
+  Edit3,
   Eraser,
+  Eye,
   Flag,
   Home,
   Layers,
@@ -25,6 +27,7 @@ import {
   Unlock,
   Upload,
   Users,
+  X,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
@@ -55,7 +58,6 @@ function NewBearMapModal({ onClose, onCreate, bearMaps }) {
   const [name, setName] = useState("NFG Main Hive — State 713");
   const [presetId, setPresetId] = useState("nfg_713");
   const [cloneId, setCloneId] = useState("");
-  const [date, setDate] = useState(todayStr());
 
   const handleSave = () => {
     if (!name.trim()) return;
@@ -66,66 +68,73 @@ function NewBearMapModal({ onClose, onCreate, bearMaps }) {
     } else {
       config = buildPresetConfig(presetId);
     }
-    onCreate({ name: name.trim(), date, config });
+    onCreate({ name: name.trim(), date: todayStr(), config });
   };
 
   return (
-    <Modal title="Create Bear Map" onClose={onClose}>
+    <Modal title="New Bear Map" onClose={onClose}>
       <div className="wsc-field">
         <label className="wsc-label">Map Name</label>
         <input
           className="wsc-input"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="e.g. NFG Main Hive (BT1–BT3) or Trap 4 Hive"
+          placeholder="e.g. NFG Main Hive or Trap 4 Hive"
           autoFocus
         />
       </div>
       <div className="wsc-field">
-        <label className="wsc-label">Date</label>
-        <input className="wsc-input" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-      </div>
-      {bearMaps.length > 0 && (
-        <div className="wsc-field">
-          <label className="wsc-label">Clone from existing map (optional)</label>
-          <select className="wsc-select" value={cloneId} onChange={(e) => setCloneId(e.target.value)}>
-            <option value="">Start from starter preset below</option>
-            {bearMaps.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name} ({(m.config?.traps || []).length} traps · {(m.config?.cities || []).length} cities)
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
-      {!cloneId && (
-        <div className="wsc-field">
-          <label className="wsc-label">Starter Layout Preset</label>
-          <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
-            {BEAR_PRESETS.map((p) => (
+        <label className="wsc-label">Start From</label>
+        <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
+          {BEAR_PRESETS.map((p) => {
+            const active = !cloneId && presetId === p.id;
+            return (
               <button
                 key={p.id}
                 type="button"
                 onClick={() => {
+                  setCloneId("");
                   setPresetId(p.id);
-                  if (p.id === "trap4_standalone") setName("NFG Trap 4 Hive (BT4)");
-                  else if (p.id === "nfg_713") setName("NFG Main Hive — State 713");
+                  if (p.id === "blank") setName("New Bear Map");
+                  else setName("NFG Main Hive — State 713");
                 }}
                 style={{
                   textAlign: "left",
-                  padding: "9px 12px",
+                  padding: "10px 12px",
                   borderRadius: 9,
                   cursor: "pointer",
-                  border: `1px solid ${presetId === p.id ? "var(--frost)" : "var(--border-soft)"}`,
-                  background: presetId === p.id ? "rgba(111, 203, 234, 0.14)" : "rgba(12, 23, 38, 0.72)",
+                  border: `1px solid ${active ? "var(--frost)" : "var(--border-soft)"}`,
+                  background: active ? "rgba(111, 203, 234, 0.14)" : "rgba(12, 23, 38, 0.72)",
                   color: "var(--white)",
                 }}
               >
                 <div style={{ fontWeight: 700, fontSize: 13 }}>{p.label}</div>
                 <div style={{ fontSize: 11.5, color: "var(--steel)", marginTop: 2 }}>{p.hint}</div>
               </button>
+            );
+          })}
+        </div>
+      </div>
+      {bearMaps.length > 0 && (
+        <div className="wsc-field">
+          <label className="wsc-label">Or Clone Existing Map</label>
+          <select
+            className="wsc-select"
+            value={cloneId}
+            onChange={(e) => {
+              const id = e.target.value;
+              setCloneId(id);
+              const src = bearMaps.find((m) => m.id === id);
+              if (src) setName(`${src.name} (Copy)`);
+            }}
+          >
+            <option value="">None — use template above</option>
+            {bearMaps.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name} ({(m.config?.traps || []).length} traps · {(m.config?.cities || []).length} cities)
+              </option>
             ))}
-          </div>
+          </select>
         </div>
       )}
       <div className="wsc-modal-foot">
@@ -407,6 +416,7 @@ function BearMapEditor({
   members,
   growth,
   bearProfiles,
+  initialEdit = false,
   onBack,
   onSave,
   onDelete,
@@ -415,6 +425,7 @@ function BearMapEditor({
 }) {
   const labyrinthRanks = useContext(LabyrinthContext);
   const [config, setConfig] = useState(() => normalizeConfig(mapRecord.config));
+  const [isEditing, setIsEditing] = useState(initialEdit);
   const [history, setHistory] = useState([]);
   const [future, setFuture] = useState([]);
   const [dirty, setDirty] = useState(false);
@@ -493,35 +504,38 @@ function BearMapEditor({
     });
   }, []);
 
-  // ResizeObserver for crisp responsive canvas
+  const configRef = useRef(config);
+  configRef.current = config;
+
+  // ResizeObserver for crisp responsive canvas + accurate auto-fit on mount and View <-> Edit transitions
+  const lastFittedModeRef = useRef(null);
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const updateSize = () => {
       const rect = el.getBoundingClientRect();
       const w = Math.max(280, Math.floor(rect.width));
-      const h = Math.max(360, Math.min(620, Math.floor(window.innerHeight * 0.62)));
+      const hRatio = isEditing ? 0.62 : 0.72;
+      const h = Math.max(380, Math.min(720, Math.floor(window.innerHeight * hRatio)));
       setCanvasSize({ w, h });
+      if (lastFittedModeRef.current !== isEditing) {
+        setViewport(computeFitViewport(configRef.current, w, h));
+        lastFittedModeRef.current = isEditing;
+      }
     };
-    updateSize();
+    const raf = requestAnimationFrame(updateSize);
     const ro = new ResizeObserver(updateSize);
     ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  // Auto-fit once on initial load after ResizeObserver measures the real container size
-  const fittedRef = useRef(false);
-  useEffect(() => {
-    if (!fittedRef.current && canvasSize.w > 0 && canvasSize.h > 0) {
-      setViewport(computeFitViewport(config, canvasSize.w, canvasSize.h));
-      fittedRef.current = true;
-    }
-  }, [canvasSize, config]);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
+  }, [isEditing]);
 
   const occ = useMemo(() => buildOccupancyMap(config), [config]);
 
   const ghost = useMemo(() => {
-    if (!hoverCell) return null;
+    if (!isEditing || !hoverCell) return null;
     if (["city", "trap", "hq", "mine", "banner", "terrain", "border"].includes(tool)) {
       if (["mine", "terrain", "border"].includes(tool) && config.fixedLocked) return null;
       const fp = FOOTPRINTS[tool];
@@ -529,7 +543,7 @@ function BearMapEditor({
       return { w: fp.w, h: fp.h, valid };
     }
     return null;
-  }, [tool, hoverCell, config, occ]);
+  }, [isEditing, tool, hoverCell, config, occ]);
 
   // Native non-passive wheel listener on the full map container: cursor-anchored zoom that NEVER scrolls or zooms Edge
   useEffect(() => {
@@ -688,6 +702,21 @@ function BearMapEditor({
 
     const { gx, gy } = screenToGrid(sx, sy, viewport);
 
+    // View Mode: pan freely + tap/click any city to inspect (zero accidental drags or edits)
+    if (!isEditing) {
+      const hit = occ.get(tileKey(gx, gy));
+      dragRef.current = {
+        mode: "pan",
+        startX: sx,
+        startY: sy,
+        origOX: viewport.offsetX,
+        origOY: viewport.offsetY,
+        tapHit: hit && hit.type === "city" ? hit : null,
+        moved: false,
+      };
+      return;
+    }
+
     if (e.button === 1 || e.shiftKey) {
       dragRef.current = { mode: "pan", startX: sx, startY: sy, origOX: viewport.offsetX, origOY: viewport.offsetY };
       return;
@@ -762,6 +791,7 @@ function BearMapEditor({
     if (!d) return;
 
     if (d.mode === "pan") {
+      if (Math.hypot(sx - d.startX, sy - d.startY) > 6) d.moved = true;
       setViewport((v) => ({ ...v, offsetX: d.origOX + (sx - d.startX), offsetY: d.origOY + (sy - d.startY) }));
     } else if (d.mode === "paint") {
       const k = tileKey(gx, gy);
@@ -780,7 +810,15 @@ function BearMapEditor({
 
     const d = dragRef.current;
     dragRef.current = null;
-    if (!d || d.mode !== "move" || !d.moved) return;
+    if (!d) return;
+
+    // View Mode tap: select city (or clear selection when tapping empty space)
+    if (!isEditing && d.mode === "pan" && !d.moved) {
+      setSelected(d.tapHit ? { type: "city", id: d.tapHit.id } : null);
+      return;
+    }
+
+    if (d.mode !== "move" || !d.moved) return;
 
     const { sx, sy } = getPointerCoords(e);
     const { gx, gy } = screenToGrid(sx, sy, viewport);
@@ -928,12 +966,12 @@ function BearMapEditor({
   const selectedTrap = selected?.type === "trap" ? config.traps.find((t) => t.id === selected.id) : null;
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      {/* Top Editor Header */}
+    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      {/* Top Header: clean in View Mode, editing actions in Edit Mode */}
       <div
         className="wsc-card"
         style={{
-          padding: "12px 16px",
+          padding: "11px 16px",
           display: "flex",
           flexWrap: "wrap",
           alignItems: "center",
@@ -948,109 +986,141 @@ function BearMapEditor({
           <div>
             <div style={{ fontWeight: 700, fontSize: 15, display: "flex", alignItems: "center", gap: 8 }}>
               {mapRecord.name}
-              {dirty && <span style={{ fontSize: 11, color: "var(--amber)", fontWeight: 600 }}>● Unsaved</span>}
+              {!isEditing && (
+                <span style={{ fontSize: 11, color: "var(--frost)", fontWeight: 600 }}>· View</span>
+              )}
+              {isEditing && dirty && (
+                <span style={{ fontSize: 11, color: "var(--amber)", fontWeight: 600 }}>● Unsaved</span>
+              )}
             </div>
             <div style={{ fontSize: 11.5, color: "var(--steel-dim)" }}>
-              {config.traps.length} trap{config.traps.length !== 1 ? "s" : ""} · {seatedIds.size} seated · {unplacedMembers.length} unplaced
+              {config.traps.length} trap{config.traps.length !== 1 ? "s" : ""} · {seatedIds.size} seated
+              {unplacedMembers.length > 0 ? ` · ${unplacedMembers.length} unplaced` : ""}
               {vacantCount > 0 && <span style={{ color: "var(--danger)", marginLeft: 8 }}>· {vacantCount} VACANT (left)</span>}
             </div>
           </div>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-          <button className="wsc-btn wsc-btn-sm" onClick={onOpenProfiles} title="Set trap preferences & Bear rally scores">
-            <Sliders size={13} /> Trap Prefs &amp; Scores
-          </button>
-          <button className="wsc-btn wsc-btn-sm" onClick={undo} disabled={!history.length} title="Undo">
-            <Undo2 size={13} />
-          </button>
-          <button className="wsc-btn wsc-btn-sm" onClick={redo} disabled={!future.length} title="Redo">
-            <Redo2 size={13} />
-          </button>
-          <button className="wsc-btn wsc-btn-sm wsc-btn-primary" onClick={handleSave} disabled={saving || !dirty}>
-            <Save size={13} /> {saving ? "Saving…" : "Save Map"}
-          </button>
-        </div>
-      </div>
-
-      {/* Toolbar: Moveable Alliance vs Lockable Fixed World + Layer Toggles */}
-      <div
-        className="wsc-card"
-        style={{ padding: "10px 14px", display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}
-      >
-        <button className={`wsc-chip ${tool === "select" ? "active" : ""}`} onClick={() => setTool("select")}>
-          <MousePointer size={12} /> Select / Drag
-        </button>
-        <button className={`wsc-chip ${tool === "city" ? "active" : ""}`} onClick={() => setTool("city")}>
-          <Home size={12} /> City (2×2)
-        </button>
-        <button className={`wsc-chip ${tool === "trap" ? "active" : ""}`} onClick={() => setTool("trap")}>
-          <Target size={12} /> Trap (3×3)
-        </button>
-        <button className={`wsc-chip ${tool === "banner" ? "active" : ""}`} onClick={() => setTool("banner")}>
-          <Flag size={12} /> Banner (1×1)
-        </button>
-        <button className={`wsc-chip ${tool === "hq" ? "active" : ""}`} onClick={() => setTool("hq")}>
-          <Shield size={12} /> HQ (3×3)
-        </button>
-        <button className={`wsc-chip ${tool === "eraser" ? "active" : ""}`} onClick={() => setTool("eraser")}>
-          <Eraser size={12} /> Erase
-        </button>
-
-        <span style={{ width: 1, height: 20, background: "var(--border)", margin: "0 4px" }} />
-
-        <button
-          className={`wsc-chip ${!config.fixedLocked ? "active" : ""}`}
-          onClick={() => commitConfig((prev) => ({ ...prev, fixedLocked: !prev.fixedLocked }))}
-          title="Lock or unlock Fixed World obstacles (mines, mountains, borders)"
-        >
-          {config.fixedLocked ? <Lock size={12} /> : <Unlock size={12} />} Fixed Layer
-        </button>
-        {!config.fixedLocked && (
-          <>
-            <button className={`wsc-chip ${tool === "mine" ? "active" : ""}`} onClick={() => setTool("mine")}>
-              <Pickaxe size={12} /> Mine (2×2)
-            </button>
-            {tool === "mine" && (
-              <select
-                className="wsc-select"
-                style={{ width: 88, padding: "4px 6px", fontSize: 11.5 }}
-                value={mineKind}
-                onChange={(e) => setMineKind(e.target.value)}
-              >
-                {MINE_KINDS.map((k) => (
-                  <option key={k.key} value={k.key}>
-                    {k.label}
-                  </option>
-                ))}
-              </select>
-            )}
-            <button className={`wsc-chip ${tool === "terrain" ? "active" : ""}`} onClick={() => setTool("terrain")}>
-              <Mountain size={12} /> Mountain/Lake
-            </button>
-            <button className={`wsc-chip ${tool === "border" ? "active" : ""}`} onClick={() => setTool("border")}>
-              <Layers size={12} /> Border
-            </button>
-          </>
-        )}
-
-        <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
-          {[
-            ["cities", "Cities"],
-            ["banners", "Banners"],
-            ["mines", "Mines"],
-            ["rings", "Rings"],
-          ].map(([key, label]) => (
+          {!isEditing ? (
             <button
-              key={key}
-              className={`wsc-chip ${layers[key] ? "active" : ""}`}
-              style={{ padding: "4px 8px", fontSize: 11 }}
-              onClick={() => setLayers((l) => ({ ...l, [key]: !l[key] }))}
+              className="wsc-btn wsc-btn-sm wsc-btn-primary"
+              onClick={() => {
+                setTool("select");
+                setIsEditing(true);
+              }}
             >
-              {label}
+              <Edit3 size={13} /> Edit Map
             </button>
-          ))}
+          ) : (
+            <>
+              <button className="wsc-btn wsc-btn-sm" onClick={onOpenProfiles} title="Set trap preferences & Bear rally scores">
+                <Sliders size={13} /> Trap Prefs &amp; Scores
+              </button>
+              <button className="wsc-btn wsc-btn-sm" onClick={undo} disabled={!history.length} title="Undo">
+                <Undo2 size={13} />
+              </button>
+              <button className="wsc-btn wsc-btn-sm" onClick={redo} disabled={!future.length} title="Redo">
+                <Redo2 size={13} />
+              </button>
+              <button className="wsc-btn wsc-btn-sm wsc-btn-primary" onClick={handleSave} disabled={saving || !dirty}>
+                <Save size={13} /> {saving ? "Saving…" : "Save Map"}
+              </button>
+              <button
+                className="wsc-btn wsc-btn-sm"
+                onClick={() => {
+                  setPlacingMemberId("");
+                  setTool("select");
+                  setIsEditing(false);
+                }}
+              >
+                <Eye size={13} /> View Mode
+              </button>
+            </>
+          )}
         </div>
       </div>
+
+      {/* Edit Toolbar (only visible in Edit Mode) */}
+      {isEditing && (
+        <div
+          className="wsc-card"
+          style={{ padding: "10px 14px", display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}
+        >
+          <button className={`wsc-chip ${tool === "select" ? "active" : ""}`} onClick={() => setTool("select")}>
+            <MousePointer size={12} /> Select / Drag
+          </button>
+          <button className={`wsc-chip ${tool === "city" ? "active" : ""}`} onClick={() => setTool("city")}>
+            <Home size={12} /> City (2×2)
+          </button>
+          <button className={`wsc-chip ${tool === "trap" ? "active" : ""}`} onClick={() => setTool("trap")}>
+            <Target size={12} /> Trap (3×3)
+          </button>
+          <button className={`wsc-chip ${tool === "banner" ? "active" : ""}`} onClick={() => setTool("banner")}>
+            <Flag size={12} /> Banner (1×1)
+          </button>
+          <button className={`wsc-chip ${tool === "hq" ? "active" : ""}`} onClick={() => setTool("hq")}>
+            <Shield size={12} /> HQ (3×3)
+          </button>
+          <button className={`wsc-chip ${tool === "eraser" ? "active" : ""}`} onClick={() => setTool("eraser")}>
+            <Eraser size={12} /> Erase
+          </button>
+
+          <span style={{ width: 1, height: 20, background: "var(--border)", margin: "0 4px" }} />
+
+          <button
+            className={`wsc-chip ${!config.fixedLocked ? "active" : ""}`}
+            onClick={() => commitConfig((prev) => ({ ...prev, fixedLocked: !prev.fixedLocked }))}
+            title="Lock or unlock Fixed World obstacles (mines, mountains, borders)"
+          >
+            {config.fixedLocked ? <Lock size={12} /> : <Unlock size={12} />} Fixed Layer
+          </button>
+          {!config.fixedLocked && (
+            <>
+              <button className={`wsc-chip ${tool === "mine" ? "active" : ""}`} onClick={() => setTool("mine")}>
+                <Pickaxe size={12} /> Mine (2×2)
+              </button>
+              {tool === "mine" && (
+                <select
+                  className="wsc-select"
+                  style={{ width: 88, padding: "4px 6px", fontSize: 11.5 }}
+                  value={mineKind}
+                  onChange={(e) => setMineKind(e.target.value)}
+                >
+                  {MINE_KINDS.map((k) => (
+                    <option key={k.key} value={k.key}>
+                      {k.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <button className={`wsc-chip ${tool === "terrain" ? "active" : ""}`} onClick={() => setTool("terrain")}>
+                <Mountain size={12} /> Lake / Terrain
+              </button>
+              <button className={`wsc-chip ${tool === "border" ? "active" : ""}`} onClick={() => setTool("border")}>
+                <Layers size={12} /> Border
+              </button>
+            </>
+          )}
+
+          <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+            {[
+              ["cities", "Cities"],
+              ["banners", "Banners"],
+              ["mines", "Mines"],
+              ["rings", "Rings"],
+            ].map(([key, label]) => (
+              <button
+                key={key}
+                className={`wsc-chip ${layers[key] ? "active" : ""}`}
+                style={{ padding: "4px 8px", fontSize: 11 }}
+                onClick={() => setLayers((l) => ({ ...l, [key]: !l[key] }))}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Trap Filter Pills + Jump-to-Player Bar */}
       <div
@@ -1078,14 +1148,14 @@ function BearMapEditor({
         )}
         <select
           className="wsc-select"
-          style={{ marginLeft: "auto", width: 195, padding: "5px 8px", fontSize: 12 }}
+          style={{ marginLeft: "auto", width: 205, padding: "5px 8px", fontSize: 12 }}
           value={selectedCity?.id || ""}
           onChange={(e) => {
             const c = config.cities.find((x) => x.id === e.target.value);
             if (c) centerOnCity(c);
           }}
         >
-          <option value="">Jump to seated player… ({seatedCitiesSorted.length})</option>
+          <option value="">Jump to player… ({seatedCitiesSorted.length})</option>
           {seatedCitiesSorted.map((c) => (
             <option key={c.id} value={c.id}>
               {memberById[c.memberId]?.name} ({formatGameXY(c.x, c.y, config)})
@@ -1094,14 +1164,14 @@ function BearMapEditor({
         </select>
       </div>
 
-      {/* Main Split: 60 FPS Canvas + Right Tactical Inspector / Multi-Sort / Roster Pool */}
-      <div className="wsc-bear-workspace">
+      {/* Main Canvas: Full-Width in View Mode, Split with Right Panel in Edit Mode */}
+      <div className={isEditing ? "wsc-bear-workspace" : ""}>
         <div
           ref={containerRef}
           className="wsc-card wsc-bear-canvas-wrap"
           style={{ padding: 0, overflow: "hidden", position: "relative", minHeight: 380 }}
         >
-          {placingMemberId && (
+          {isEditing && placingMemberId && (
             <div
               style={{
                 position: "absolute",
@@ -1126,6 +1196,54 @@ function BearMapEditor({
               </button>
             </div>
           )}
+
+          {/* View Mode Floating Player Info Card */}
+          {!isEditing && selectedCity && (() => {
+            const m = cityMetrics(selectedCity, config);
+            const member = selectedCity.memberId ? memberById[selectedCity.memberId] : null;
+            const bp = selectedCity.memberId ? profileById[selectedCity.memberId] : null;
+            const g = selectedCity.memberId ? growthById[selectedCity.memberId] : null;
+            const lab = selectedCity.memberId ? labyrinthRanks[selectedCity.memberId]?.rank : null;
+            return (
+              <div className="wsc-bear-player-card">
+                <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 10 }}>
+                  <div>
+                    <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
+                      <span style={{ width: 9, height: 9, borderRadius: 99, background: m.trapColor, flexShrink: 0 }} />
+                      <strong style={{ fontSize: 14.5 }}>{member ? member.name : "Empty City Slot"}</strong>
+                    </div>
+                    <div style={{ fontSize: 11, color: "var(--frost)", fontWeight: 700, marginTop: 3 }}>
+                      {m.trapId || "Hive"} · Ring R{m.ring} · ~{m.marchSec}s march
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="wsc-btn wsc-btn-sm"
+                    style={{ padding: "2px 5px" }}
+                    onClick={() => setSelected(null)}
+                    aria-label="Close player card"
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 10 }}>
+                  <div style={{ background: "rgba(7,14,24,0.8)", border: "1px solid var(--border-soft)", borderRadius: 8, padding: "6px 9px" }}>
+                    <div style={{ fontSize: 10, color: "var(--steel-dim)", textTransform: "uppercase" }}>Hive Spot</div>
+                    <div style={{ fontSize: 12.5, fontWeight: 700, fontFamily: "var(--font-mono)", color: "var(--white)", marginTop: 2 }}>
+                      {formatGameXY(selectedCity.x, selectedCity.y, config)}
+                    </div>
+                  </div>
+                  <div style={{ background: "rgba(7,14,24,0.8)", border: "1px solid var(--border-soft)", borderRadius: 8, padding: "6px 9px" }}>
+                    <div style={{ fontSize: 10, color: "var(--steel-dim)", textTransform: "uppercase" }}>Rally / Lab / Pwr</div>
+                    <div style={{ fontSize: 11.5, fontWeight: 700, fontFamily: "var(--font-mono)", color: "var(--frost-bright)", marginTop: 2 }}>
+                      {bp?.rallyScore ? fmtPower(bp.rallyScore) : "—"} · {lab ? `#${lab}` : "—"} · {g?.power ? fmtPower(g.power) : "—"}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
           <div className="wsc-bear-zoom-fabs">
             <button type="button" className="wsc-bear-fab" onClick={() => zoomBy(1.18)} title="Zoom in">
               <ZoomIn size={15} />
@@ -1149,7 +1267,7 @@ function BearMapEditor({
               height: canvasSize.h,
               display: "block",
               touchAction: "none",
-              cursor: tool === "select" ? "grab" : "crosshair",
+              cursor: !isEditing || tool === "select" ? "grab" : "crosshair",
             }}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
@@ -1170,7 +1288,11 @@ function BearMapEditor({
               gap: 8,
             }}
           >
-            <span>Drag empty space to pan · Scroll / pinch to zoom · Drag city onto city to swap</span>
+            <span>
+              {isEditing
+                ? "Drag empty space to pan · Scroll / pinch to zoom · Drag city onto city to swap"
+                : "Drag to pan · Scroll / pinch to zoom · Click any city to inspect spot"}
+            </span>
             {hoverCell && (
               <span style={{ fontFamily: "var(--font-mono)", color: "var(--frost)" }}>
                 {formatGameXY(hoverCell.gx, hoverCell.gy, config)}
@@ -1179,8 +1301,8 @@ function BearMapEditor({
           </div>
         </div>
 
-        {/* Right Panel */}
-        <div style={{ display: "flex", flexDirection: "column", gap: 12, minWidth: 0 }}>
+        {/* Right Tactical Panel (only shown in Edit Mode) */}
+        {isEditing && <div style={{ display: "flex", flexDirection: "column", gap: 12, minWidth: 0 }}>
           {/* Selected City or Trap Inspector */}
           {selectedCity && (
             <div className="wsc-card" style={{ padding: 14 }}>
@@ -1484,7 +1606,7 @@ function BearMapEditor({
           >
             <Trash2 size={12} /> Delete Map
           </button>
-        </div>
+        </div>}
       </div>
     </div>
   );
@@ -1503,6 +1625,7 @@ export default function BearMapTab({
   notify,
 }) {
   const [openMapId, setOpenMapId] = useState(null);
+  const [openInEdit, setOpenInEdit] = useState(false);
   const [showNew, setShowNew] = useState(false);
   const [showProfiles, setShowProfiles] = useState(false);
 
@@ -1526,7 +1649,11 @@ export default function BearMapTab({
           members={members}
           growth={growth}
           bearProfiles={bearProfiles}
-          onBack={() => setOpenMapId(null)}
+          initialEdit={openInEdit}
+          onBack={() => {
+            setOpenMapId(null);
+            setOpenInEdit(false);
+          }}
           onSave={onSaveMap}
           onDelete={async (id) => {
             await onDeleteMap(id);
@@ -1580,7 +1707,10 @@ export default function BearMapTab({
                   <div
                     key={m.id}
                     className="wsc-card wsc-card-interactive"
-                    onClick={() => setOpenMapId(m.id)}
+                    onClick={() => {
+                      setOpenInEdit(false);
+                      setOpenMapId(m.id);
+                    }}
                     style={{ display: "flex", flexDirection: "column", gap: 10 }}
                   >
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
@@ -1643,7 +1773,10 @@ export default function BearMapTab({
           onCreate={async (payload) => {
             const created = await onCreateMap(payload);
             setShowNew(false);
-            if (created) setOpenMapId(created.id);
+            if (created) {
+              setOpenInEdit(true);
+              setOpenMapId(created.id);
+            }
           }}
         />
       )}

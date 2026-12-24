@@ -1033,6 +1033,20 @@
   transform: scale(0.95);
 }
 
+.wsc-bear-player-card {
+  position: absolute;
+  left: 12px;
+  bottom: 44px;
+  z-index: 6;
+  width: min(320px, calc(100% - 64px));
+  background: rgba(10, 20, 34, 0.96);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  padding: 12px 13px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(12px);
+}
+
 @media (max-width: 980px) {
   .wsc-foundry-grid {
     grid-template-columns: 1fr;
