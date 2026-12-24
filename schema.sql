@@ -119,6 +119,9 @@ create table if not exists bear_profiles (
   updated_date date
 );
 
+grant select, insert, update, delete on public.bear_maps to authenticated, service_role;
+grant select, insert, update, delete on public.bear_profiles to authenticated, service_role;
+
 -- Heartbeat table pinged by .github/workflows/keep-alive.yml to prevent free-tier pausing
 create table if not exists ping (
   id int primary key default 1,
