@@ -100,6 +100,25 @@ create table if not exists custom_assignments (
   created_at timestamptz default now()
 );
 
+-- Bear Map Generator: saved hive layouts (1-4+ traps, fixed world, banners, HQ, cities)
+create table if not exists bear_maps (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  date date,
+  config jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- Shared per-member Bear Hunt trap-time preferences & rally scores
+create table if not exists bear_profiles (
+  member_id uuid primary key references members(id) on delete cascade,
+  primary_trap text not null default '',
+  secondary_trap text not null default '',
+  rally_score numeric,
+  updated_date date
+);
+
 -- Heartbeat table pinged by .github/workflows/keep-alive.yml to prevent free-tier pausing
 create table if not exists ping (
   id int primary key default 1,
@@ -121,6 +140,8 @@ alter table participation enable row level security;
 alter table canyon_assignments enable row level security;
 alter table foundry_assignments enable row level security;
 alter table custom_assignments enable row level security;
+alter table bear_maps enable row level security;
+alter table bear_profiles enable row level security;
 alter table ping enable row level security;
 
 create policy "officers full access" on settings for all to authenticated
@@ -145,6 +166,12 @@ create policy "officers full access" on foundry_assignments for all to authentic
   using ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false)
   with check ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false);
 create policy "officers full access" on custom_assignments for all to authenticated
+  using ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false)
+  with check ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false);
+create policy "officers full access" on bear_maps for all to authenticated
+  using ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false)
+  with check ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false);
+create policy "officers full access" on bear_profiles for all to authenticated
   using ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false)
   with check ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false);
 create policy "public read ping" on ping for select

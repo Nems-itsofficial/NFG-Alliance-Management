@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LogOut, Plus, RefreshCw, Search, Settings, Snowflake, Upload } from "lucide-react";
 import { supabase } from "./supabaseClient.js";
 import Login from "./Login.jsx";
@@ -10,14 +10,19 @@ import { computeReliability } from "./lib/reliability.js";
 import { allSeatedMemberIds } from "./lib/seats.js";
 import { computeLabyrinthRanks } from "./lib/trackerParser.js";
 import {
+  bearMapToRow,
+  bearProfileToRow,
   canyonToRow,
   customToRow,
   eventToRow,
   fetchAllData,
+  fetchBearData,
   foundryToRow,
   growthToRow,
   memberToRow,
   partToRow,
+  rowToBearMap,
+  rowToBearProfile,
   rowToCanyon,
   rowToCustom,
   rowToEvent,
@@ -49,6 +54,8 @@ import { EventDetail, EventModal, EventsTab } from "./components/events/EventsTa
 import { AssignmentsTab } from "./components/assignments/AssignmentsTab.jsx";
 import { ConfigModal } from "./components/settings/ConfigModal.jsx";
 
+const BearMapTab = lazy(() => import("./components/bearmap/BearMapTab.jsx"));
+
 export default function App() {
   const [session, setSession] = useState(undefined); // undefined = checking, null = signed out
   const [loading, setLoading] = useState(true);
@@ -68,6 +75,10 @@ export default function App() {
   const [canyonAssignments, setCanyonAssignments] = useState([]);
   const [foundryAssignments, setFoundryAssignments] = useState([]);
   const [customAssignments, setCustomAssignments] = useState([]);
+  const [bearMaps, setBearMaps] = useState(null); // null = not fetched yet (loaded lazily on tab open)
+  const [bearProfiles, setBearProfiles] = useState(null);
+  const [bearLoading, setBearLoading] = useState(false);
+  const bearLoadedRef = useRef(false);
 
   const [showConfig, setShowConfig] = useState(false);
   const [memberModal, setMemberModal] = useState(null);
@@ -133,6 +144,15 @@ export default function App() {
       setCanyonAssignments(data.canyonAssignments);
       setFoundryAssignments(data.foundryAssignments);
       setCustomAssignments(data.customAssignments);
+      if (bearLoadedRef.current) {
+        try {
+          const freshBear = await fetchBearData();
+          setBearMaps(freshBear.bearMaps);
+          setBearProfiles(freshBear.bearProfiles);
+        } catch (bearErr) {
+          console.error("Failed to refresh bear data:", bearErr);
+        }
+      }
       lastFetchedRef.current = Date.now();
       return true;
     } catch (err) {
@@ -174,6 +194,33 @@ export default function App() {
     if (!userId) return;
     loadAll({ silent: false });
   }, [userId, loadAll]);
+
+  // Lazy-load Bear Maps & Bear Profiles on demand when user first opens the Bear Map tab (0 startup overhead)
+  useEffect(() => {
+    if (!userId || tab !== "bearmap" || bearMaps !== null || bearLoading) return;
+    let cancelled = false;
+    setBearLoading(true);
+    fetchBearData()
+      .then((res) => {
+        if (cancelled) return;
+        bearLoadedRef.current = true;
+        setBearMaps(res.bearMaps);
+        setBearProfiles(res.bearProfiles);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        console.error("Failed to load bear maps:", err);
+        notify(`Couldn't load Bear Maps: ${err?.message || "network error"}`, "error");
+        setBearMaps([]);
+        setBearProfiles([]);
+      })
+      .finally(() => {
+        if (!cancelled) setBearLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, tab, bearMaps, bearLoading, notify]);
 
   const reliability = useMemo(() => computeReliability(participation, events, todayStr()), [participation, events]);
   const labyrinthRanks = useMemo(() => computeLabyrinthRanks(growth, members), [growth, members]);
@@ -848,19 +895,101 @@ export default function App() {
     }
   }, [config, members, growth, events, participation, labyrinthRanks, notify]);
 
-  const exportBackup = useCallback(() => {
-    exportBackupJson({
-      config,
-      members,
-      growth,
-      events,
-      participation,
-      canyonAssignments,
-      foundryAssignments,
-      customAssignments,
-    });
-    notify("Full JSON backup downloaded.", "ok");
-  }, [config, members, growth, events, participation, canyonAssignments, foundryAssignments, customAssignments, notify]);
+  const createBearMap = useCallback(
+    async (payload) => {
+      const { data, error } = await supabase.from("bear_maps").insert(bearMapToRow(payload)).select().single();
+      if (error || !data) {
+        notify(`Couldn't create Bear Map: ${error?.message || "unknown error"}`, "error");
+        return null;
+      }
+      const saved = rowToBearMap(data);
+      setBearMaps((prev) => [saved, ...(prev || [])]);
+      notify(`Created "${saved.name}".`, "ok");
+      return saved;
+    },
+    [notify]
+  );
+
+  const saveBearMap = useCallback(
+    async (id, nextConfig) => {
+      const { data, error } = await supabase
+        .from("bear_maps")
+        .update({ config: nextConfig, updated_at: new Date().toISOString() })
+        .eq("id", id)
+        .select()
+        .single();
+      if (error) {
+        notify(`Couldn't save Bear Map: ${error.message}`, "error");
+        return false;
+      }
+      const saved = data ? rowToBearMap(data) : null;
+      setBearMaps((prev) =>
+        (prev || []).map((m) => (m.id === id ? saved || { ...m, config: nextConfig } : m))
+      );
+      notify("Bear Map saved.", "ok");
+      return true;
+    },
+    [notify]
+  );
+
+  const deleteBearMap = useCallback(
+    async (id) => {
+      const { error } = await supabase.from("bear_maps").delete().eq("id", id);
+      if (error) {
+        notify(`Couldn't delete Bear Map: ${error.message}`, "error");
+        return;
+      }
+      setBearMaps((prev) => (prev || []).filter((m) => m.id !== id));
+      notify("Bear Map deleted.", "ok");
+    },
+    [notify]
+  );
+
+  const saveBearProfiles = useCallback(
+    async (rows) => {
+      if (!rows || rows.length === 0) {
+        notify("No changes to save.", "info");
+        return;
+      }
+      const payload = rows.map(bearProfileToRow);
+      const { data, error } = await supabase
+        .from("bear_profiles")
+        .upsert(payload, { onConflict: "member_id" })
+        .select();
+      if (error) {
+        notify(`Couldn't save Bear preferences: ${error.message}`, "error");
+        throw error;
+      }
+      const savedRows = (data || []).map(rowToBearProfile);
+      setBearProfiles((prev) => {
+        const map = new Map((prev || []).map((p) => [p.memberId, p]));
+        savedRows.forEach((r) => map.set(r.memberId, r));
+        return [...map.values()];
+      });
+      notify(`Saved Bear preferences for ${savedRows.length} member${savedRows.length !== 1 ? "s" : ""}.`, "ok");
+    },
+    [notify]
+  );
+
+  const exportBackup = useCallback(async () => {
+    try {
+      await exportBackupJson({
+        config,
+        members,
+        growth,
+        events,
+        participation,
+        canyonAssignments,
+        foundryAssignments,
+        customAssignments,
+        bearMaps,
+        bearProfiles,
+      });
+      notify("Full JSON backup downloaded.", "ok");
+    } catch (err) {
+      notify(`Backup export failed: ${err.message}`, "error");
+    }
+  }, [config, members, growth, events, participation, canyonAssignments, foundryAssignments, customAssignments, bearMaps, bearProfiles, notify]);
 
   const importBackup = useCallback(
     async (file) => {
@@ -873,6 +1002,8 @@ export default function App() {
       setCanyonAssignments(fresh.canyonAssignments);
       setFoundryAssignments(fresh.foundryAssignments);
       setCustomAssignments(fresh.customAssignments);
+      setBearMaps(fresh.bearMaps || []);
+      setBearProfiles(fresh.bearProfiles || []);
       notify("Backup restored cleanly.", "ok");
     },
     [config, notify]
@@ -913,6 +1044,7 @@ export default function App() {
     growth: "Player Data",
     events: "Events",
     assignments: "Battle Plans",
+    bearmap: "Bear Map",
   };
 
   return (
@@ -1072,6 +1204,28 @@ export default function App() {
                   onDeleteCustom={deleteCustomAssignment}
                   onBulkDeletePlans={bulkDeletePlans}
                 />
+              )}
+              {tab === "bearmap" && (
+                <Suspense
+                  fallback={
+                    <div className="wsc-card" style={{ textAlign: "center", padding: 36, color: "var(--steel)" }}>
+                      Loading Bear Map engine…
+                    </div>
+                  }
+                >
+                  <BearMapTab
+                    bearMaps={bearMaps || []}
+                    bearProfiles={bearProfiles || []}
+                    loading={bearLoading || bearMaps === null}
+                    members={members}
+                    growth={growth}
+                    onCreateMap={createBearMap}
+                    onSaveMap={saveBearMap}
+                    onDeleteMap={deleteBearMap}
+                    onSaveProfiles={saveBearProfiles}
+                    notify={notify}
+                  />
+                </Suspense>
               )}
               </div>
             </div>

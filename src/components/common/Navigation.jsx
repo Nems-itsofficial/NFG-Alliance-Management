@@ -2,6 +2,7 @@ import {
   CalendarDays,
   ClipboardList,
   LayoutDashboard,
+  Map as MapIcon,
   Snowflake,
   TrendingUp,
   UserX,
@@ -15,6 +16,7 @@ export function BottomNav({ tab, setTab, leaverCount }) {
     { id: "growth", label: "Data", icon: TrendingUp },
     { id: "events", label: "Events", icon: CalendarDays },
     { id: "assignments", label: "Plans", icon: ClipboardList },
+    { id: "bearmap", label: "Bear", icon: MapIcon },
     { id: "leavers", label: "Leavers", icon: UserX, count: leaverCount },
   ];
   return (
@@ -43,6 +45,7 @@ export function Sidebar({ tab, setTab, allianceName, leaderName, leaverCount }) 
   const opsItems = [
     { id: "events", label: "Events", icon: CalendarDays },
     { id: "assignments", label: "Battle Plans", icon: ClipboardList },
+    { id: "bearmap", label: "Bear Map", icon: MapIcon },
     { id: "leavers", label: "Leavers", icon: UserX, count: leaverCount },
   ];
 

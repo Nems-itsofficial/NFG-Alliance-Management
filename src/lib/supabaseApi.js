@@ -138,6 +138,49 @@ export const customToRow = (c) => ({
   teams: c.teams || [],
 });
 
+export const rowToBearMap = (r) => ({
+  id: r.id,
+  name: r.name,
+  date: r.date || "",
+  config: r.config || {},
+  createdAt: r.created_at || "",
+  updatedAt: r.updated_at || "",
+});
+export const bearMapToRow = (m) => ({
+  name: m.name,
+  date: m.date || null,
+  config: m.config || {},
+  updated_at: new Date().toISOString(),
+});
+
+export const rowToBearProfile = (r) => ({
+  memberId: r.member_id,
+  primaryTrap: r.primary_trap || "",
+  secondaryTrap: r.secondary_trap || "",
+  rallyScore: r.rally_score ?? "",
+  updatedDate: r.updated_date || "",
+});
+export const bearProfileToRow = (p) => ({
+  member_id: p.memberId,
+  primary_trap: p.primaryTrap || "",
+  secondary_trap: p.secondaryTrap || "",
+  rally_score: p.rallyScore === "" || p.rallyScore == null ? null : Number(p.rallyScore),
+  updated_date: p.updatedDate || null,
+});
+
+export async function fetchBearData() {
+  const [mapsRes, profilesRes] = await Promise.all([
+    supabase.from("bear_maps").select("*").order("updated_at", { ascending: false }),
+    supabase.from("bear_profiles").select("*"),
+  ]);
+  if (mapsRes.error) throw new Error(mapsRes.error.message);
+  if (profilesRes.error) throw new Error(profilesRes.error.message);
+  return {
+    bearMaps: (mapsRes.data || []).map(rowToBearMap),
+    bearProfiles: (profilesRes.data || []).map(rowToBearProfile),
+  };
+}
+
 export async function fetchAllData() {
   const [
     settingsRes,

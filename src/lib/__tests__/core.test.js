@@ -24,6 +24,17 @@ import {
   setPairedSub,
 } from "../seats.js";
 import { formatCanyonDiscord, formatFoundryDiscord } from "../discordFormat.js";
+import {
+  BEAR_SORT_KEYS,
+  autoFillBearMap,
+  buildOccupancyMap,
+  buildPresetConfig,
+  canPlaceRect,
+  compareMembersForBear,
+  parseBearProfilePaste,
+  parseBearScore,
+  tileKey,
+} from "../bearMap.js";
 
 describe("formatters", () => {
   it("formats powers cleanly across K/M/B ranges", () => {
@@ -267,5 +278,137 @@ describe("excel XML sanitization & OOXML template visual integrity", () => {
     expect((ws["!merges"] || []).length).toBe(16);
     const mediaFiles = Object.keys(zip.files).filter((k) => k.startsWith("xl/media/"));
     expect(mediaFiles.length).toBe(3);
+  });
+});
+
+describe("bear map engine, NFG 4-trap presets & 3-key cascading multi-sort", () => {
+  it("exposes strictly the 3 approved sort keys (Bear Rally Score, Labyrinth Rank, Power)", () => {
+    expect(BEAR_SORT_KEYS.map((k) => k.key)).toEqual(["rally_score", "labyrinth", "power"]);
+  });
+
+  it("builds NFG State 713 preset with BT1+BT2+BT3, SE HQ, 6 fixed mines, and collision enforcement", () => {
+    const cfg = buildPresetConfig("nfg_713");
+    expect(cfg.traps.map((t) => t.id)).toEqual(["BT1", "BT2", "BT3"]);
+    expect(cfg.hqs).toHaveLength(1);
+    expect(cfg.mines).toHaveLength(6);
+    expect(cfg.fixedLocked).toBe(true);
+    const occ = buildOccupancyMap(cfg);
+    // Cannot place a 2x2 city directly on top of BT1 (18,25) or mine1 (23,32)
+    expect(canPlaceRect(cfg, 18, 25, 2, 2, { occ })).toBe(false);
+    expect(canPlaceRect(cfg, 23, 32, 2, 2, { occ })).toBe(false);
+    // Can place in open space next to BT1
+    expect(canPlaceRect(cfg, 18, 23, 2, 2, { occ })).toBe(true);
+  });
+
+  it("cascades multi-sort cleanly across rally_score -> labyrinth -> power", () => {
+    const ctx = {
+      memberById: {
+        a: { id: "a", name: "Alpha" },
+        b: { id: "b", name: "Beta" },
+        c: { id: "c", name: "Gamma" },
+        d: { id: "d", name: "Delta" },
+      },
+      profileById: {
+        a: { rallyScore: 2_400_000_000 },
+        b: { rallyScore: 1_900_000_000 },
+      },
+      labyrinthRanks: {
+        c: { rank: 3 },
+        d: { rank: 9 },
+      },
+      growthById: {
+        a: { power: 500_000_000 },
+        b: { power: 900_000_000 },
+        c: { power: 600_000_000 },
+        d: { power: 1_200_000_000 },
+      },
+    };
+    const ids = ["d", "c", "b", "a"];
+    ids.sort((x, y) => compareMembersForBear(x, y, ["rally_score", "labyrinth", "power"], ctx));
+    // a (2.4B rally) > b (1.9B rally) > c (no rally, Lab #3) > d (no rally, Lab #9)
+    expect(ids).toEqual(["a", "b", "c", "d"]);
+
+    // Flipping to power first puts d (1.2B) first
+    const byPower = ["a", "b", "c", "d"].sort((x, y) =>
+      compareMembersForBear(x, y, ["power", "rally_score", "labyrinth"], ctx)
+    );
+    expect(byPower[0]).toBe("d");
+  });
+
+  it("auto-fills BT1/BT2/BT3 + Bridge + Outer while preserving locked pins, skipping BT4-only members, and avoiding collisions", () => {
+    const base = buildPresetConfig("nfg_713");
+    // Lock a Ring-1 pin right north of BT1
+    base.cities = [{ id: "pin1", x: 18, y: 23, memberId: "mPin", locked: true, zone: "BT1" }];
+
+    const members = [
+      { id: "mPin", name: "PinnedLead", status: "active" },
+      { id: "mBridge", name: "BridgeStar", status: "active" },
+      { id: "mBT1", name: "Trap1Star", status: "active" },
+      { id: "mBT2", name: "Trap2Star", status: "active" },
+      { id: "mBT3", name: "Trap3Star", status: "active" },
+      { id: "mBT4", name: "Trap4Only", status: "active" },
+      { id: "mOuter", name: "FarmAlt", status: "active" },
+      { id: "mLeft", name: "FormerGuy", status: "left" },
+    ];
+    const bearProfiles = [
+      { memberId: "mBridge", primaryTrap: "BT1", secondaryTrap: "BT3", rallyScore: 2_500_000_000 },
+      { memberId: "mBT1", primaryTrap: "BT1", secondaryTrap: "", rallyScore: 2_200_000_000 },
+      { memberId: "mBT2", primaryTrap: "BT2", secondaryTrap: "", rallyScore: 2_100_000_000 },
+      { memberId: "mBT3", primaryTrap: "BT3", secondaryTrap: "", rallyScore: 2_000_000_000 },
+      { memberId: "mBT4", primaryTrap: "BT4", secondaryTrap: "", rallyScore: 3_000_000_000 },
+      { memberId: "mOuter", primaryTrap: "OUTER", secondaryTrap: "", rallyScore: null },
+    ];
+
+    const { config: filled, placedCount } = autoFillBearMap({
+      config: base,
+      members,
+      growth: [],
+      labyrinthRanks: {},
+      bearProfiles,
+      sortOrder: ["rally_score", "labyrinth", "power"],
+      includeUnassigned: true,
+    });
+
+    // 5 non-locked eligible members placed (mBridge, mBT1, mBT2, mBT3, mOuter); mBT4 & mLeft excluded
+    expect(placedCount).toBe(5);
+    const pinned = filled.cities.find((c) => c.memberId === "mPin");
+    expect(pinned).toMatchObject({ x: 18, y: 23, locked: true });
+    expect(filled.cities.find((c) => c.memberId === "mBridge")?.zone).toBe("BT1+BT3");
+    expect(filled.cities.find((c) => c.memberId === "mOuter")?.zone).toBe("OUTER");
+    expect(filled.cities.find((c) => c.memberId === "mBT4")).toBeUndefined();
+    expect(filled.cities.find((c) => c.memberId === "mLeft")).toBeUndefined();
+
+    // Verify zero tile overlaps across all placed cities and blockers
+    const seen = new Set();
+    for (const c of filled.cities) {
+      for (let dy = 0; dy < 2; dy++) {
+        for (let dx = 0; dx < 2; dx++) {
+          const k = tileKey(c.x + dx, c.y + dy);
+          expect(seen.has(k)).toBe(false);
+          seen.add(k);
+        }
+      }
+    }
+  });
+
+  it("parses shorthand Bear scores and bulk trap preference paste lines", () => {
+    expect(parseBearScore("2.4B")).toBe(2_400_000_000);
+    expect(parseBearScore("850M")).toBe(850_000_000);
+    expect(parseBearScore("120K")).toBe(120_000);
+
+    const roster = [
+      { id: "m1", name: "SleepyWhale", aliases: ["whale"], status: "active" },
+      { id: "m2", name: "POP~", aliases: ["Pop"], status: "active" },
+      { id: "m3", name: "NEMESIS", aliases: [], status: "active" },
+    ];
+    const { matched, unmatched } = parseBearProfilePaste(
+      "SleepyWhale, BT1, 2.4B\nPop | BT1 + BT3 | 1.85B\nNEMESIS - BT2",
+      roster
+    );
+    expect(unmatched).toHaveLength(0);
+    expect(matched).toHaveLength(3);
+    expect(matched[0]).toMatchObject({ memberId: "m1", primaryTrap: "BT1", secondaryTrap: "", rallyScore: 2_400_000_000 });
+    expect(matched[1]).toMatchObject({ memberId: "m2", primaryTrap: "BT1", secondaryTrap: "BT3", rallyScore: 1_850_000_000 });
+    expect(matched[2]).toMatchObject({ memberId: "m3", primaryTrap: "BT2", secondaryTrap: "", rallyScore: null });
   });
 });

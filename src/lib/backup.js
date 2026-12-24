@@ -1,17 +1,31 @@
 import { supabase } from "../supabaseClient.js";
 import { remapSeats } from "./seats.js";
 import {
+  bearMapToRow,
+  bearProfileToRow,
   canyonToRow,
   customToRow,
   eventToRow,
   fetchAllData,
+  fetchBearData,
   foundryToRow,
   growthPayload,
   memberToRow,
   partToRow,
 } from "./supabaseApi.js";
 
-export function exportBackupJson({
+function remapBearMapConfig(cfg, memberIdMap) {
+  if (!cfg || typeof cfg !== "object") return {};
+  const cities = Array.isArray(cfg.cities)
+    ? cfg.cities.map((c) => ({
+        ...c,
+        memberId: c.memberId && memberIdMap[c.memberId] ? memberIdMap[c.memberId] : c.memberId || "",
+      }))
+    : [];
+  return { ...cfg, cities };
+}
+
+export async function exportBackupJson({
   config,
   members,
   growth,
@@ -20,7 +34,21 @@ export function exportBackupJson({
   canyonAssignments,
   foundryAssignments,
   customAssignments,
+  bearMaps,
+  bearProfiles,
 }) {
+  let finalBearMaps = bearMaps;
+  let finalBearProfiles = bearProfiles;
+  if (!Array.isArray(finalBearMaps) || !Array.isArray(finalBearProfiles)) {
+    try {
+      const freshBear = await fetchBearData();
+      finalBearMaps = freshBear.bearMaps;
+      finalBearProfiles = freshBear.bearProfiles;
+    } catch {
+      finalBearMaps = finalBearMaps || [];
+      finalBearProfiles = finalBearProfiles || [];
+    }
+  }
   const payload = {
     config,
     members,
@@ -30,8 +58,10 @@ export function exportBackupJson({
     canyonAssignments,
     foundryAssignments,
     customAssignments,
+    bearMaps: finalBearMaps,
+    bearProfiles: finalBearProfiles,
     exportedAt: new Date().toISOString(),
-    version: 2,
+    version: 3,
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
@@ -56,10 +86,14 @@ export async function importBackupJson(file, fallbackConfig) {
   const oldCanyon = data.canyonAssignments || [];
   const oldFoundry = data.foundryAssignments || [];
   const oldCustom = data.customAssignments || [];
+  const oldBearMaps = data.bearMaps || [];
+  const oldBearProfiles = data.bearProfiles || [];
   const cfg = data.config || fallbackConfig;
 
   for (const [table, col] of [
     ["participation", "id"],
+    ["bear_profiles", "member_id"],
+    ["bear_maps", "id"],
     ["growth", "member_id"],
     ["events", "id"],
     ["canyon_assignments", "id"],
@@ -137,6 +171,19 @@ export async function importBackupJson(file, fallbackConfig) {
     if (error) throw new Error(`Failed restoring participation: ${error.message}`);
   }
 
+  for (const bm of oldBearMaps) {
+    const remapped = { ...bm, config: remapBearMapConfig(bm.config, memberIdMap) };
+    const { error } = await supabase.from("bear_maps").insert(bearMapToRow(remapped));
+    if (error) throw new Error(`Failed restoring bear map "${bm.name || ""}": ${error.message}`);
+  }
+
+  for (const bp of oldBearProfiles) {
+    const newMemberId = memberIdMap[bp.memberId];
+    if (!newMemberId) continue;
+    const { error } = await supabase.from("bear_profiles").insert(bearProfileToRow({ ...bp, memberId: newMemberId }));
+    if (error) throw new Error(`Failed restoring bear profile: ${error.message}`);
+  }
+
   const { error: cfgErr } = await supabase
     .from("settings")
     .update({
@@ -149,5 +196,6 @@ export async function importBackupJson(file, fallbackConfig) {
     .eq("id", 1);
   if (cfgErr) throw new Error(`Failed restoring settings: ${cfgErr.message}`);
 
-  return fetchAllData();
+  const [all, bear] = await Promise.all([fetchAllData(), fetchBearData()]);
+  return { ...all, ...bear };
 }

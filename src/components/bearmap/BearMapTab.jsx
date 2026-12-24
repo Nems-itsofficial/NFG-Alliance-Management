@@ -1,0 +1,1535 @@
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Copy,
+  Eraser,
+  Flag,
+  Home,
+  Layers,
+  Lock,
+  Map as MapIcon,
+  Maximize2,
+  MousePointer,
+  Mountain,
+  Pickaxe,
+  Plus,
+  Redo2,
+  Save,
+  Shield,
+  Sliders,
+  Sparkles,
+  Target,
+  Trash2,
+  Undo2,
+  Unlock,
+  Upload,
+  Users,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
+import {
+  BEAR_PRESETS,
+  BEAR_SORT_KEYS,
+  FOOTPRINTS,
+  MINE_KINDS,
+  TRAP_COLORS,
+  TRAP_PREF_OPTIONS,
+  autoFillBearMap,
+  buildOccupancyMap,
+  buildPresetConfig,
+  canPlaceRect,
+  cityMetrics,
+  normalizeConfig,
+  parseBearProfilePaste,
+  parseBearScore,
+  tileKey,
+} from "../../lib/bearMap.js";
+import { computeFitViewport, renderBearCanvas, screenToGrid } from "../../lib/bearCanvas.js";
+import { fmtDate, fmtPower, matchesSearch, todayStr, uid } from "../../lib/formatters.js";
+import { LabyrinthContext } from "../../context/AppContexts.jsx";
+import { EmptyState, Modal } from "../common/UI.jsx";
+
+function NewBearMapModal({ onClose, onCreate, bearMaps }) {
+  const [name, setName] = useState("NFG Main Hive — State 713");
+  const [presetId, setPresetId] = useState("nfg_713");
+  const [cloneId, setCloneId] = useState("");
+  const [date, setDate] = useState(todayStr());
+
+  const handleSave = () => {
+    if (!name.trim()) return;
+    let config;
+    if (cloneId) {
+      const src = bearMaps.find((m) => m.id === cloneId);
+      config = src ? JSON.parse(JSON.stringify(normalizeConfig(src.config))) : buildPresetConfig(presetId);
+    } else {
+      config = buildPresetConfig(presetId);
+    }
+    onCreate({ name: name.trim(), date, config });
+  };
+
+  return (
+    <Modal title="Create Bear Map" onClose={onClose}>
+      <div className="wsc-field">
+        <label className="wsc-label">Map Name</label>
+        <input
+          className="wsc-input"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="e.g. NFG Main Hive (BT1–BT3) or Trap 4 Hive"
+          autoFocus
+        />
+      </div>
+      <div className="wsc-field">
+        <label className="wsc-label">Date</label>
+        <input className="wsc-input" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+      </div>
+      {bearMaps.length > 0 && (
+        <div className="wsc-field">
+          <label className="wsc-label">Clone from existing map (optional)</label>
+          <select className="wsc-select" value={cloneId} onChange={(e) => setCloneId(e.target.value)}>
+            <option value="">Start from starter preset below</option>
+            {bearMaps.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name} ({(m.config?.traps || []).length} traps · {(m.config?.cities || []).length} cities)
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {!cloneId && (
+        <div className="wsc-field">
+          <label className="wsc-label">Starter Layout Preset</label>
+          <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
+            {BEAR_PRESETS.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => {
+                  setPresetId(p.id);
+                  if (p.id === "trap4_standalone") setName("NFG Trap 4 Hive (BT4)");
+                  else if (p.id === "nfg_713") setName("NFG Main Hive — State 713");
+                }}
+                style={{
+                  textAlign: "left",
+                  padding: "9px 12px",
+                  borderRadius: 9,
+                  cursor: "pointer",
+                  border: `1px solid ${presetId === p.id ? "var(--frost)" : "var(--border-soft)"}`,
+                  background: presetId === p.id ? "rgba(111, 203, 234, 0.14)" : "rgba(12, 23, 38, 0.72)",
+                  color: "var(--white)",
+                }}
+              >
+                <div style={{ fontWeight: 700, fontSize: 13 }}>{p.label}</div>
+                <div style={{ fontSize: 11.5, color: "var(--steel)", marginTop: 2 }}>{p.hint}</div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      <div className="wsc-modal-foot">
+        <button className="wsc-btn" onClick={onClose}>
+          Cancel
+        </button>
+        <button className="wsc-btn wsc-btn-primary" disabled={!name.trim()} onClick={handleSave}>
+          <Plus size={14} /> Create Map
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+function BearProfilesModal({ members, growth, bearProfiles, onSaveBatch, onClose }) {
+  const labyrinthRanks = useContext(LabyrinthContext);
+  const activeMembers = useMemo(
+    () => (members || []).filter((m) => m.status !== "left").sort((a, b) => a.name.localeCompare(b.name)),
+    [members]
+  );
+  const growthById = useMemo(() => Object.fromEntries((growth || []).map((g) => [g.memberId, g])), [growth]);
+
+  const [draft, setDraft] = useState(() => {
+    const map = {};
+    (bearProfiles || []).forEach((p) => {
+      map[p.memberId] = {
+        primaryTrap: p.primaryTrap || "",
+        secondaryTrap: p.secondaryTrap || "",
+        rallyScoreStr: p.rallyScore ? fmtPower(p.rallyScore) : "",
+        rallyScore: p.rallyScore ?? "",
+      };
+    });
+    return map;
+  });
+  const [search, setSearch] = useState("");
+  const [filterTrap, setFilterTrap] = useState("all");
+  const [showPaste, setShowPaste] = useState(false);
+  const [pasteText, setPasteText] = useState("");
+  const [pasteResult, setPasteResult] = useState(null);
+  const [saving, setSaving] = useState(false);
+
+  const filtered = useMemo(() => {
+    return activeMembers.filter((m) => {
+      if (search && !matchesSearch(m, search)) return false;
+      const d = draft[m.id] || {};
+      if (filterTrap === "none") return !d.primaryTrap;
+      if (filterTrap !== "all") return d.primaryTrap === filterTrap || d.secondaryTrap === filterTrap;
+      return true;
+    });
+  }, [activeMembers, search, filterTrap, draft]);
+
+  const updateMember = (id, patch) => {
+    setDraft((prev) => ({
+      ...prev,
+      [id]: { ...(prev[id] || { primaryTrap: "", secondaryTrap: "", rallyScoreStr: "", rallyScore: "" }), ...patch },
+    }));
+  };
+
+  const applyPaste = () => {
+    const parsed = parseBearProfilePaste(pasteText, activeMembers);
+    setPasteResult(parsed);
+    if (parsed.matched.length > 0) {
+      setDraft((prev) => {
+        const next = { ...prev };
+        for (const row of parsed.matched) {
+          const cur = next[row.memberId] || { primaryTrap: "", secondaryTrap: "", rallyScoreStr: "", rallyScore: "" };
+          next[row.memberId] = {
+            primaryTrap: row.primaryTrap || cur.primaryTrap,
+            secondaryTrap: row.primaryTrap ? row.secondaryTrap : cur.secondaryTrap,
+            rallyScore: row.rallyScore != null ? row.rallyScore : cur.rallyScore,
+            rallyScoreStr: row.rallyScore != null ? fmtPower(row.rallyScore) : cur.rallyScoreStr,
+          };
+        }
+        return next;
+      });
+    }
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      const today = todayStr();
+      const rows = activeMembers
+        .map((m) => {
+          const d = draft[m.id];
+          if (!d) return null;
+          const parsedScore = d.rallyScoreStr?.trim() ? parseBearScore(d.rallyScoreStr) : null;
+          if (!d.primaryTrap && !d.secondaryTrap && parsedScore == null) {
+            // Check if this member previously had a profile so we can clear it
+            const hadPrev = (bearProfiles || []).some((p) => p.memberId === m.id);
+            if (!hadPrev) return null;
+          }
+          return {
+            memberId: m.id,
+            primaryTrap: d.primaryTrap || "",
+            secondaryTrap: d.primaryTrap === "OUTER" ? "" : d.secondaryTrap || "",
+            rallyScore: parsedScore,
+            updatedDate: today,
+          };
+        })
+        .filter(Boolean);
+      await onSaveBatch(rows);
+      onClose();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const configuredCount = activeMembers.filter((m) => {
+    const d = draft[m.id];
+    return d && (d.primaryTrap || d.rallyScoreStr?.trim());
+  }).length;
+
+  return (
+    <Modal title="Bear Trap Preferences & Rally Scores" onClose={onClose} wide>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", marginBottom: 12 }}>
+        <input
+          className="wsc-input"
+          style={{ flex: "1 1 200px" }}
+          placeholder="Search member, alias, or Game ID…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        <select className="wsc-select" style={{ width: 145 }} value={filterTrap} onChange={(e) => setFilterTrap(e.target.value)}>
+          <option value="all">All ({activeMembers.length})</option>
+          <option value="BT1">BT1</option>
+          <option value="BT2">BT2</option>
+          <option value="BT3">BT3</option>
+          <option value="BT4">BT4</option>
+          <option value="OUTER">Outer / HQ</option>
+          <option value="none">No preference</option>
+        </select>
+        <button className={`wsc-btn wsc-btn-sm ${showPaste ? "wsc-btn-primary" : ""}`} onClick={() => setShowPaste((v) => !v)}>
+          <Upload size={13} /> Bulk Paste
+        </button>
+      </div>
+
+      {showPaste && (
+        <div
+          style={{
+            background: "rgba(10, 20, 34, 0.9)",
+            border: "1px solid var(--border-strong)",
+            borderRadius: 10,
+            padding: 12,
+            marginBottom: 12,
+          }}
+        >
+          <div style={{ fontSize: 12, color: "var(--steel)", marginBottom: 6 }}>
+            Paste lines from Discord or Sheets — supports <code>Name, BT1, 2.4B</code>, <code>Name | BT1 + BT3 | 1.8B</code>, or <code>Name - BT2</code>:
+          </div>
+          <textarea
+            className="wsc-input"
+            rows={4}
+            style={{ width: "100%", fontFamily: "var(--font-mono)", fontSize: 12 }}
+            placeholder={"SleepyWhale, BT1, 2.4B\nPOP~ | BT1 + BT3 | 1.85B\nNEMESIS, BT2, 950M"}
+            value={pasteText}
+            onChange={(e) => setPasteText(e.target.value)}
+          />
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 8, gap: 10 }}>
+            <div style={{ fontSize: 12, color: "var(--steel)" }}>
+              {pasteResult && (
+                <>
+                  <span style={{ color: "var(--success)", fontWeight: 700 }}>{pasteResult.matched.length} matched</span>
+                  {pasteResult.unmatched.length > 0 && (
+                    <span style={{ color: "var(--amber)", marginLeft: 8 }}>{pasteResult.unmatched.length} skipped</span>
+                  )}
+                </>
+              )}
+            </div>
+            <button className="wsc-btn wsc-btn-sm wsc-btn-primary" onClick={applyPaste} disabled={!pasteText.trim()}>
+              Parse &amp; Apply to Draft
+            </button>
+          </div>
+          {pasteResult?.unmatched?.length > 0 && (
+            <div style={{ marginTop: 6, fontSize: 11.5, color: "var(--amber)", maxHeight: 72, overflowY: "auto" }}>
+              {pasteResult.unmatched.map((u, i) => (
+                <div key={i}>
+                  • {u.reason}: <code>{u.line}</code>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div style={{ fontSize: 12, color: "var(--steel-dim)", marginBottom: 8 }}>
+        Shared across all Bear Maps &amp; drafts · <strong>{configuredCount}</strong> / {activeMembers.length} configured · Dual-trap (1st + 2nd) auto-targets the shared Bridge between both traps.
+      </div>
+
+      <div style={{ maxHeight: 380, overflowY: "auto", border: "1px solid var(--border-soft)", borderRadius: 10 }}>
+        <table className="wsc-table" style={{ margin: 0 }}>
+          <thead>
+            <tr>
+              <th>Member</th>
+              <th style={{ width: 132 }}>Primary Trap</th>
+              <th style={{ width: 132 }}>2nd Trap (Bridge)</th>
+              <th style={{ width: 118 }}>Bear Rally Score</th>
+              <th style={{ width: 72, textAlign: "right" }}>Lab / Pwr</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filtered.map((m) => {
+              const d = draft[m.id] || { primaryTrap: "", secondaryTrap: "", rallyScoreStr: "" };
+              const g = growthById[m.id];
+              const lab = labyrinthRanks[m.id]?.rank;
+              return (
+                <tr key={m.id}>
+                  <td>
+                    <div style={{ fontWeight: 600, fontSize: 13 }}>{m.name}</div>
+                    <div style={{ fontSize: 11, color: "var(--steel-dim)" }}>{m.rank}</div>
+                  </td>
+                  <td>
+                    <select
+                      className="wsc-select"
+                      style={{ padding: "5px 7px", fontSize: 12 }}
+                      value={d.primaryTrap}
+                      onChange={(e) => updateMember(m.id, { primaryTrap: e.target.value })}
+                    >
+                      {TRAP_PREF_OPTIONS.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td>
+                    <select
+                      className="wsc-select"
+                      style={{ padding: "5px 7px", fontSize: 12 }}
+                      disabled={!d.primaryTrap || d.primaryTrap === "OUTER"}
+                      value={d.primaryTrap === "OUTER" ? "" : d.secondaryTrap}
+                      onChange={(e) => updateMember(m.id, { secondaryTrap: e.target.value })}
+                    >
+                      <option value="">None</option>
+                      {["BT1", "BT2", "BT3", "BT4"]
+                        .filter((t) => t !== d.primaryTrap)
+                        .map((t) => (
+                          <option key={t} value={t}>
+                            {t}
+                          </option>
+                        ))}
+                    </select>
+                  </td>
+                  <td>
+                    <input
+                      className="wsc-input"
+                      style={{ padding: "5px 8px", fontSize: 12, fontFamily: "var(--font-mono)" }}
+                      placeholder="e.g. 2.4B"
+                      value={d.rallyScoreStr}
+                      onChange={(e) => updateMember(m.id, { rallyScoreStr: e.target.value })}
+                    />
+                  </td>
+                  <td style={{ textAlign: "right", fontSize: 11.5, fontFamily: "var(--font-mono)", color: "var(--steel)" }}>
+                    <div>{lab ? `#${lab}` : "—"}</div>
+                    <div style={{ color: "var(--steel-dim)" }}>{g?.power ? fmtPower(g.power) : "—"}</div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="wsc-modal-foot">
+        <button className="wsc-btn" onClick={onClose}>
+          Cancel
+        </button>
+        <button className="wsc-btn wsc-btn-primary" disabled={saving} onClick={handleSave}>
+          <Save size={14} /> {saving ? "Saving…" : "Save Preferences & Scores"}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+function BearMapEditor({
+  mapRecord,
+  allMaps,
+  members,
+  growth,
+  bearProfiles,
+  onBack,
+  onSave,
+  onDelete,
+  onOpenProfiles,
+  notify,
+}) {
+  const labyrinthRanks = useContext(LabyrinthContext);
+  const [config, setConfig] = useState(() => normalizeConfig(mapRecord.config));
+  const [history, setHistory] = useState([]);
+  const [future, setFuture] = useState([]);
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const [tool, setTool] = useState("select"); // select | city | trap | banner | hq | mine | terrain | border | eraser
+  const [mineKind, setMineKind] = useState("iron");
+  const [layers, setLayers] = useState({ cities: true, banners: true, mines: true, rings: true, fixed: true });
+  const [selected, setSelected] = useState(null); // { type, id }
+  const [placingMemberId, setPlacingMemberId] = useState("");
+  const [poolSearch, setPoolSearch] = useState("");
+  const [poolFilter, setPoolFilter] = useState("all");
+  const [includeUnassigned, setIncludeUnassigned] = useState(true);
+  const [keepUnlockedSlots, setKeepUnlockedSlots] = useState(false);
+
+  const canvasRef = useRef(null);
+  const containerRef = useRef(null);
+  const [canvasSize, setCanvasSize] = useState({ w: 760, h: 540 });
+  const [viewport, setViewport] = useState({ tileSize: 16, offsetX: 20, offsetY: 20 });
+  const [hoverCell, setHoverCell] = useState(null);
+  const dragRef = useRef(null); // { mode: 'pan'|'move'|'paint', ... }
+
+  const memberById = useMemo(() => Object.fromEntries((members || []).map((m) => [m.id, m])), [members]);
+  const growthById = useMemo(() => Object.fromEntries((growth || []).map((g) => [g.memberId, g])), [growth]);
+  const profileById = useMemo(() => Object.fromEntries((bearProfiles || []).map((p) => [p.memberId, p])), [bearProfiles]);
+
+  // Cross-map seated awareness (so Trap 4 map knows who is already on Main Hive, and vice versa)
+  const otherMapByMember = useMemo(() => {
+    const out = {};
+    (allMaps || []).forEach((m) => {
+      if (m.id === mapRecord.id) return;
+      (m.config?.cities || []).forEach((c) => {
+        if (c.memberId && !out[c.memberId]) out[c.memberId] = m.name;
+      });
+    });
+    return out;
+  }, [allMaps, mapRecord.id]);
+
+  const commitConfig = useCallback((updater) => {
+    setConfig((prev) => {
+      const next = typeof updater === "function" ? updater(prev) : updater;
+      if (next === prev) return prev;
+      setHistory((h) => [...h.slice(-29), prev]);
+      setFuture([]);
+      setDirty(true);
+      return next;
+    });
+  }, []);
+
+  const undo = useCallback(() => {
+    setHistory((h) => {
+      if (!h.length) return h;
+      const last = h[h.length - 1];
+      setConfig((cur) => {
+        setFuture((f) => [cur, ...f.slice(0, 29)]);
+        return last;
+      });
+      setDirty(true);
+      return h.slice(0, -1);
+    });
+  }, []);
+
+  const redo = useCallback(() => {
+    setFuture((f) => {
+      if (!f.length) return f;
+      const next = f[0];
+      setConfig((cur) => {
+        setHistory((h) => [...h.slice(-29), cur]);
+        return next;
+      });
+      setDirty(true);
+      return f.slice(1);
+    });
+  }, []);
+
+  // ResizeObserver for crisp responsive canvas
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect();
+      const w = Math.max(280, Math.floor(rect.width));
+      const h = Math.max(360, Math.min(620, Math.floor(window.innerHeight * 0.62)));
+      setCanvasSize({ w, h });
+    };
+    updateSize();
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Auto-fit once on initial load
+  const fittedRef = useRef(false);
+  useEffect(() => {
+    if (!fittedRef.current && canvasSize.w > 280) {
+      setViewport(computeFitViewport(config, canvasSize.w, canvasSize.h));
+      fittedRef.current = true;
+    }
+  }, [canvasSize, config]);
+
+  const occ = useMemo(() => buildOccupancyMap(config), [config]);
+
+  const ghost = useMemo(() => {
+    if (!hoverCell) return null;
+    if (["city", "trap", "hq", "mine", "banner", "terrain", "border"].includes(tool)) {
+      if (["mine", "terrain", "border"].includes(tool) && config.fixedLocked) return null;
+      const fp = FOOTPRINTS[tool];
+      const valid = canPlaceRect(config, hoverCell.gx, hoverCell.gy, fp.w, fp.h, { occ });
+      return { w: fp.w, h: fp.h, valid };
+    }
+    return null;
+  }, [tool, hoverCell, config, occ]);
+
+  // Single 60 FPS Canvas draw pass whenever state changes
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (canvas.width !== canvasSize.w * dpr || canvas.height !== canvasSize.h * dpr) {
+      canvas.width = canvasSize.w * dpr;
+      canvas.height = canvasSize.h * dpr;
+    }
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    renderBearCanvas(ctx, {
+      width: canvasSize.w,
+      height: canvasSize.h,
+      config,
+      viewport,
+      layers,
+      memberById,
+      selected,
+      hoverCell,
+      ghost,
+    });
+  }, [canvasSize, config, viewport, layers, memberById, selected, hoverCell, ghost]);
+
+  const getPointerCoords = (e) => {
+    const rect = canvasRef.current.getBoundingClientRect();
+    return { sx: e.clientX - rect.left, sy: e.clientY - rect.top };
+  };
+
+  const eraseAt = useCallback(
+    (gx, gy) => {
+      const hit = occ.get(tileKey(gx, gy));
+      if (!hit) return;
+      if (["mine", "terrain", "border"].includes(hit.type) && config.fixedLocked) {
+        notify("Fixed World layer is locked — unlock it first to erase mines or terrain.", "info");
+        return;
+      }
+      commitConfig((prev) => {
+        if (hit.type === "city") return { ...prev, cities: prev.cities.filter((c) => c.id !== hit.id) };
+        if (hit.type === "trap") return { ...prev, traps: prev.traps.filter((t) => t.id !== hit.id) };
+        if (hit.type === "hq") return { ...prev, hqs: prev.hqs.filter((h) => h.id !== hit.id) };
+        if (hit.type === "mine") return { ...prev, mines: prev.mines.filter((m) => m.id !== hit.id) };
+        if (hit.type === "banner") return { ...prev, banners: prev.banners.filter((k) => k !== hit.id) };
+        if (hit.type === "terrain") return { ...prev, terrain: prev.terrain.filter((k) => k !== hit.id) };
+        if (hit.type === "border") return { ...prev, borders: prev.borders.filter((k) => k !== hit.id) };
+        return prev;
+      });
+      if (selected?.id === hit.id) setSelected(null);
+    },
+    [occ, config.fixedLocked, commitConfig, selected, notify]
+  );
+
+  const placeAt = useCallback(
+    (gx, gy) => {
+      if (tool === "eraser") {
+        eraseAt(gx, gy);
+        return;
+      }
+      if (["mine", "terrain", "border"].includes(tool) && config.fixedLocked) {
+        notify("Unlock the Fixed World layer first to edit mines or terrain.", "info");
+        return;
+      }
+      const fp = FOOTPRINTS[tool];
+      if (!fp) return;
+      if (!canPlaceRect(config, gx, gy, fp.w, fp.h, { occ })) return;
+
+      if (tool === "terrain") {
+        commitConfig((prev) => ({ ...prev, terrain: [...prev.terrain, tileKey(gx, gy)] }));
+      } else if (tool === "border") {
+        commitConfig((prev) => ({ ...prev, borders: [...prev.borders, tileKey(gx, gy)] }));
+      } else if (tool === "banner") {
+        commitConfig((prev) => ({ ...prev, banners: [...prev.banners, tileKey(gx, gy)] }));
+      } else if (tool === "mine") {
+        const id = uid();
+        commitConfig((prev) => ({ ...prev, mines: [...prev.mines, { id, x: gx, y: gy, kind: mineKind }] }));
+      } else if (tool === "hq") {
+        const id = uid();
+        commitConfig((prev) => ({ ...prev, hqs: [...prev.hqs, { id, label: "HQ", x: gx, y: gy }] }));
+        setSelected({ type: "hq", id });
+      } else if (tool === "trap") {
+        const nextNum = config.traps.length + 1;
+        const usedIds = new Set(config.traps.map((t) => t.id));
+        let label = `BT${nextNum}`;
+        for (let n = 1; n <= 8; n++) {
+          if (!usedIds.has(`BT${n}`)) {
+            label = `BT${n}`;
+            break;
+          }
+        }
+        const color = TRAP_COLORS[(nextNum - 1) % TRAP_COLORS.length];
+        const newTrap = { id: label, label, alliance: "NFG", time: "", color, x: gx, y: gy };
+        commitConfig((prev) => ({ ...prev, traps: [...prev.traps, newTrap] }));
+        setSelected({ type: "trap", id: label });
+      } else if (tool === "city") {
+        const id = uid();
+        const mId = placingMemberId || "";
+        commitConfig((prev) => ({
+          ...prev,
+          cities: [...prev.cities, { id, x: gx, y: gy, memberId: mId, locked: false, zone: "" }],
+        }));
+        setSelected({ type: "city", id });
+        if (mId) setPlacingMemberId("");
+      }
+    },
+    [tool, config, occ, mineKind, placingMemberId, commitConfig, eraseAt, notify]
+  );
+
+  const onPointerDown = (e) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const { sx, sy } = getPointerCoords(e);
+    const { gx, gy } = screenToGrid(sx, sy, viewport);
+
+    // Middle click or Shift+drag always pans
+    if (e.button === 1 || e.shiftKey) {
+      dragRef.current = { mode: "pan", startX: sx, startY: sy, origOX: viewport.offsetX, origOY: viewport.offsetY };
+      return;
+    }
+
+    if (tool === "select") {
+      const hit = occ.get(tileKey(gx, gy));
+      if (hit && (hit.type === "city" || hit.type === "trap" || hit.type === "hq")) {
+        // If we are placing a picked Roster member onto an existing city slot, seat them right away!
+        if (placingMemberId && hit.type === "city") {
+          commitConfig((prev) => ({
+            ...prev,
+            cities: prev.cities.map((c) => {
+              if (c.id === hit.id) return { ...c, memberId: placingMemberId };
+              if (c.memberId === placingMemberId) return { ...c, memberId: "" };
+              return c;
+            }),
+          }));
+          setSelected({ type: "city", id: hit.id });
+          setPlacingMemberId("");
+          return;
+        }
+        setSelected({ type: hit.type, id: hit.id });
+        dragRef.current = {
+          mode: "move",
+          hit,
+          startGX: gx,
+          startGY: gy,
+          moved: false,
+        };
+      } else {
+        setSelected(null);
+        dragRef.current = { mode: "pan", startX: sx, startY: sy, origOX: viewport.offsetX, origOY: viewport.offsetY };
+      }
+      return;
+    }
+
+    if (["terrain", "border", "banner", "eraser"].includes(tool)) {
+      placeAt(gx, gy);
+      dragRef.current = { mode: "paint", lastKey: tileKey(gx, gy) };
+      return;
+    }
+
+    placeAt(gx, gy);
+  };
+
+  const onPointerMove = (e) => {
+    const { sx, sy } = getPointerCoords(e);
+    const { gx, gy } = screenToGrid(sx, sy, viewport);
+    setHoverCell(gx >= 0 && gy >= 0 && gx < config.width && gy < config.height ? { gx, gy } : null);
+
+    const d = dragRef.current;
+    if (!d) return;
+
+    if (d.mode === "pan") {
+      setViewport((v) => ({ ...v, offsetX: d.origOX + (sx - d.startX), offsetY: d.origOY + (sy - d.startY) }));
+    } else if (d.mode === "paint") {
+      const k = tileKey(gx, gy);
+      if (k !== d.lastKey) {
+        d.lastKey = k;
+        placeAt(gx, gy);
+      }
+    } else if (d.mode === "move") {
+      if (gx !== d.startGX || gy !== d.startGY) d.moved = true;
+    }
+  };
+
+  const onPointerUp = (e) => {
+    const d = dragRef.current;
+    dragRef.current = null;
+    if (!d || d.mode !== "move" || !d.moved) return;
+
+    const { sx, sy } = getPointerCoords(e);
+    const { gx, gy } = screenToGrid(sx, sy, viewport);
+    const hit = d.hit;
+
+    // Dragging a city onto another city -> instant player swap!
+    if (hit.type === "city") {
+      const targetHit = occ.get(tileKey(gx, gy));
+      if (targetHit && targetHit.type === "city" && targetHit.id !== hit.id) {
+        commitConfig((prev) => {
+          const a = prev.cities.find((c) => c.id === hit.id);
+          const b = prev.cities.find((c) => c.id === targetHit.id);
+          if (!a || !b) return prev;
+          return {
+            ...prev,
+            cities: prev.cities.map((c) => {
+              if (c.id === a.id) return { ...c, memberId: b.memberId };
+              if (c.id === b.id) return { ...c, memberId: a.memberId };
+              return c;
+            }),
+          };
+        });
+        setSelected({ type: "city", id: targetHit.id });
+        notify("Swapped players between cities.", "ok");
+        return;
+      }
+      if (canPlaceRect(config, gx, gy, 2, 2, { ignoreType: "city", ignoreId: hit.id, occ })) {
+        commitConfig((prev) => ({
+          ...prev,
+          cities: prev.cities.map((c) => (c.id === hit.id ? { ...c, x: gx, y: gy } : c)),
+        }));
+      }
+    } else if (hit.type === "trap") {
+      if (canPlaceRect(config, gx, gy, 3, 3, { ignoreType: "trap", ignoreId: hit.id, occ })) {
+        commitConfig((prev) => ({
+          ...prev,
+          traps: prev.traps.map((t) => (t.id === hit.id ? { ...t, x: gx, y: gy } : t)),
+        }));
+      }
+    } else if (hit.type === "hq") {
+      if (canPlaceRect(config, gx, gy, 3, 3, { ignoreType: "hq", ignoreId: hit.id, occ })) {
+        commitConfig((prev) => ({
+          ...prev,
+          hqs: prev.hqs.map((h) => (h.id === hit.id ? { ...h, x: gx, y: gy } : h)),
+        }));
+      }
+    }
+  };
+
+  const zoomBy = (delta) => {
+    setViewport((v) => {
+      const nextTS = Math.max(8, Math.min(42, v.tileSize + delta));
+      if (nextTS === v.tileSize) return v;
+      const ratio = nextTS / v.tileSize;
+      const cx = canvasSize.w / 2;
+      const cy = canvasSize.h / 2;
+      return {
+        tileSize: nextTS,
+        offsetX: Math.round(cx - (cx - v.offsetX) * ratio),
+        offsetY: Math.round(cy - (cy - v.offsetY) * ratio),
+      };
+    });
+  };
+
+  const onWheel = (e) => {
+    e.preventDefault();
+    zoomBy(e.deltaY < 0 ? 2 : -2);
+  };
+
+  // Multi-sort priority reorder
+  const moveSortKey = (idx, dir) => {
+    const nextIdx = idx + dir;
+    if (nextIdx < 0 || nextIdx >= config.sortOrder.length) return;
+    commitConfig((prev) => {
+      const next = [...prev.sortOrder];
+      [next[idx], next[nextIdx]] = [next[nextIdx], next[idx]];
+      return { ...prev, sortOrder: next };
+    });
+  };
+
+  const runAutoFill = () => {
+    if (config.traps.length === 0) {
+      notify("Place at least one Bear Trap before auto-filling.", "error");
+      return;
+    }
+    const { config: nextCfg, placedCount } = autoFillBearMap({
+      config,
+      members,
+      growth,
+      labyrinthRanks,
+      bearProfiles,
+      sortOrder: config.sortOrder,
+      includeUnassigned,
+      keepUnlockedSlots,
+    });
+    commitConfig(nextCfg);
+    notify(`Auto-filled ${placedCount} cities using ${config.sortOrder.map((k) => BEAR_SORT_KEYS.find((s) => s.key === k)?.label).join(" → ")}.`, "ok");
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      const ok = await onSave(mapRecord.id, config);
+      if (ok) setDirty(false);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Roster pool (active members not yet seated on this map)
+  const seatedIds = useMemo(() => new Set(config.cities.map((c) => c.memberId).filter(Boolean)), [config.cities]);
+  const activeMembers = useMemo(() => (members || []).filter((m) => m.status !== "left"), [members]);
+  const unplacedMembers = useMemo(() => {
+    return activeMembers
+      .filter((m) => !seatedIds.has(m.id))
+      .filter((m) => {
+        if (poolSearch && !matchesSearch(m, poolSearch)) return false;
+        const p = profileById[m.id] || {};
+        if (poolFilter === "none") return !p.primaryTrap;
+        if (poolFilter !== "all") return p.primaryTrap === poolFilter || p.secondaryTrap === poolFilter;
+        return true;
+      })
+      .sort((a, b) => (Number(growthById[b.id]?.power) || 0) - (Number(growthById[a.id]?.power) || 0));
+  }, [activeMembers, seatedIds, poolSearch, poolFilter, profileById, growthById]);
+
+  const vacantCount = useMemo(
+    () => config.cities.filter((c) => c.memberId && memberById[c.memberId]?.status === "left").length,
+    [config.cities, memberById]
+  );
+
+  const selectedCity = selected?.type === "city" ? config.cities.find((c) => c.id === selected.id) : null;
+  const selectedTrap = selected?.type === "trap" ? config.traps.find((t) => t.id === selected.id) : null;
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      {/* Top Editor Header */}
+      <div
+        className="wsc-card"
+        style={{
+          padding: "12px 16px",
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 10,
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <button className="wsc-btn wsc-btn-sm" onClick={onBack}>
+            ← Maps
+          </button>
+          <div>
+            <div style={{ fontWeight: 700, fontSize: 15, display: "flex", alignItems: "center", gap: 8 }}>
+              {mapRecord.name}
+              {dirty && <span style={{ fontSize: 11, color: "var(--amber)", fontWeight: 600 }}>● Unsaved</span>}
+            </div>
+            <div style={{ fontSize: 11.5, color: "var(--steel-dim)" }}>
+              {config.traps.length} trap{config.traps.length !== 1 ? "s" : ""} · {seatedIds.size} seated · {unplacedMembers.length} unplaced
+              {vacantCount > 0 && <span style={{ color: "var(--danger)", marginLeft: 8 }}>· {vacantCount} VACANT (left)</span>}
+            </div>
+          </div>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+          <button className="wsc-btn wsc-btn-sm" onClick={onOpenProfiles} title="Set trap preferences & Bear rally scores">
+            <Sliders size={13} /> Trap Prefs &amp; Scores
+          </button>
+          <button className="wsc-btn wsc-btn-sm" onClick={undo} disabled={!history.length} title="Undo">
+            <Undo2 size={13} />
+          </button>
+          <button className="wsc-btn wsc-btn-sm" onClick={redo} disabled={!future.length} title="Redo">
+            <Redo2 size={13} />
+          </button>
+          <button className="wsc-btn wsc-btn-sm wsc-btn-primary" onClick={handleSave} disabled={saving || !dirty}>
+            <Save size={13} /> {saving ? "Saving…" : "Save Map"}
+          </button>
+        </div>
+      </div>
+
+      {/* Toolbar: Moveable Alliance vs Lockable Fixed World + Layer Toggles */}
+      <div
+        className="wsc-card"
+        style={{ padding: "10px 14px", display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}
+      >
+        <button className={`wsc-chip ${tool === "select" ? "active" : ""}`} onClick={() => setTool("select")}>
+          <MousePointer size={12} /> Select / Drag
+        </button>
+        <button className={`wsc-chip ${tool === "city" ? "active" : ""}`} onClick={() => setTool("city")}>
+          <Home size={12} /> City (2×2)
+        </button>
+        <button className={`wsc-chip ${tool === "trap" ? "active" : ""}`} onClick={() => setTool("trap")}>
+          <Target size={12} /> Trap (3×3)
+        </button>
+        <button className={`wsc-chip ${tool === "banner" ? "active" : ""}`} onClick={() => setTool("banner")}>
+          <Flag size={12} /> Banner (1×1)
+        </button>
+        <button className={`wsc-chip ${tool === "hq" ? "active" : ""}`} onClick={() => setTool("hq")}>
+          <Shield size={12} /> HQ (3×3)
+        </button>
+        <button className={`wsc-chip ${tool === "eraser" ? "active" : ""}`} onClick={() => setTool("eraser")}>
+          <Eraser size={12} /> Erase
+        </button>
+
+        <span style={{ width: 1, height: 20, background: "var(--border)", margin: "0 4px" }} />
+
+        <button
+          className={`wsc-chip ${!config.fixedLocked ? "active" : ""}`}
+          onClick={() => commitConfig((prev) => ({ ...prev, fixedLocked: !prev.fixedLocked }))}
+          title="Lock or unlock Fixed World obstacles (mines, mountains, borders)"
+        >
+          {config.fixedLocked ? <Lock size={12} /> : <Unlock size={12} />} Fixed Layer
+        </button>
+        {!config.fixedLocked && (
+          <>
+            <button className={`wsc-chip ${tool === "mine" ? "active" : ""}`} onClick={() => setTool("mine")}>
+              <Pickaxe size={12} /> Mine (2×2)
+            </button>
+            {tool === "mine" && (
+              <select
+                className="wsc-select"
+                style={{ width: 88, padding: "4px 6px", fontSize: 11.5 }}
+                value={mineKind}
+                onChange={(e) => setMineKind(e.target.value)}
+              >
+                {MINE_KINDS.map((k) => (
+                  <option key={k.key} value={k.key}>
+                    {k.label}
+                  </option>
+                ))}
+              </select>
+            )}
+            <button className={`wsc-chip ${tool === "terrain" ? "active" : ""}`} onClick={() => setTool("terrain")}>
+              <Mountain size={12} /> Mountain/Lake
+            </button>
+            <button className={`wsc-chip ${tool === "border" ? "active" : ""}`} onClick={() => setTool("border")}>
+              <Layers size={12} /> Border
+            </button>
+          </>
+        )}
+
+        <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+          {[
+            ["cities", "Cities"],
+            ["banners", "Banners"],
+            ["mines", "Mines"],
+            ["rings", "Rings"],
+          ].map(([key, label]) => (
+            <button
+              key={key}
+              className={`wsc-chip ${layers[key] ? "active" : ""}`}
+              style={{ padding: "4px 8px", fontSize: 11 }}
+              onClick={() => setLayers((l) => ({ ...l, [key]: !l[key] }))}
+            >
+              {label}
+            </button>
+          ))}
+          <button className="wsc-btn wsc-btn-sm" style={{ padding: "5px 7px" }} onClick={() => zoomBy(-3)} title="Zoom out">
+            <ZoomOut size={13} />
+          </button>
+          <button
+            className="wsc-btn wsc-btn-sm"
+            style={{ padding: "5px 7px" }}
+            onClick={() => setViewport(computeFitViewport(config, canvasSize.w, canvasSize.h))}
+            title="Fit map to screen"
+          >
+            <Maximize2 size={13} />
+          </button>
+          <button className="wsc-btn wsc-btn-sm" style={{ padding: "5px 7px" }} onClick={() => zoomBy(3)} title="Zoom in">
+            <ZoomIn size={13} />
+          </button>
+        </div>
+      </div>
+
+      {/* Main Split: 60 FPS Canvas + Right Tactical Inspector / Multi-Sort / Roster Pool */}
+      <div className="wsc-bear-workspace">
+        <div
+          ref={containerRef}
+          className="wsc-card"
+          style={{ padding: 0, overflow: "hidden", position: "relative", minHeight: 380 }}
+        >
+          {placingMemberId && (
+            <div
+              style={{
+                position: "absolute",
+                top: 10,
+                left: 10,
+                zIndex: 5,
+                background: "rgba(10, 22, 36, 0.94)",
+                border: "1px solid var(--frost)",
+                borderRadius: 8,
+                padding: "6px 10px",
+                fontSize: 12,
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+              }}
+            >
+              <span>
+                Click a tile or existing city to seat <strong>{memberById[placingMemberId]?.name}</strong>
+              </span>
+              <button className="wsc-btn wsc-btn-sm" style={{ padding: "2px 7px", fontSize: 11 }} onClick={() => setPlacingMemberId("")}>
+                Cancel
+              </button>
+            </div>
+          )}
+          <canvas
+            ref={canvasRef}
+            style={{
+              width: canvasSize.w,
+              height: canvasSize.h,
+              display: "block",
+              touchAction: "none",
+              cursor: tool === "select" ? "grab" : "crosshair",
+            }}
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={onPointerUp}
+            onPointerLeave={() => setHoverCell(null)}
+            onWheel={onWheel}
+          />
+          <div
+            style={{
+              padding: "7px 12px",
+              borderTop: "1px solid var(--border-soft)",
+              background: "rgba(8, 17, 29, 0.9)",
+              fontSize: 11.5,
+              color: "var(--steel-dim)",
+              display: "flex",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: 8,
+            }}
+          >
+            <span>Tip: Drag empty space (or Shift+drag) to pan · Scroll to zoom · Drag city onto city to instant-swap</span>
+            {hoverCell && (
+              <span style={{ fontFamily: "var(--font-mono)", color: "var(--frost)" }}>
+                Grid ({hoverCell.gx}, {hoverCell.gy})
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Right Panel */}
+        <div style={{ display: "flex", flexDirection: "column", gap: 12, minWidth: 0 }}>
+          {/* Selected City or Trap Inspector */}
+          {selectedCity && (
+            <div className="wsc-card" style={{ padding: 14 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+                  {selectedCity.memberId ? memberById[selectedCity.memberId]?.name || "Unknown" : "Empty City Slot"}
+                </div>
+                <button
+                  className={`wsc-chip ${selectedCity.locked ? "active" : ""}`}
+                  onClick={() =>
+                    commitConfig((prev) => ({
+                      ...prev,
+                      cities: prev.cities.map((c) => (c.id === selectedCity.id ? { ...c, locked: !c.locked } : c)),
+                    }))
+                  }
+                  title="Locked cities stay pinned during Auto-Fill"
+                >
+                  {selectedCity.locked ? <Lock size={11} /> : <Unlock size={11} />} {selectedCity.locked ? "Pinned" : "Pin"}
+                </button>
+              </div>
+              {(() => {
+                const m = cityMetrics(selectedCity, config);
+                const bp = selectedCity.memberId ? profileById[selectedCity.memberId] : null;
+                const g = selectedCity.memberId ? growthById[selectedCity.memberId] : null;
+                const lab = selectedCity.memberId ? labyrinthRanks[selectedCity.memberId]?.rank : null;
+                return (
+                  <div style={{ fontSize: 12, color: "var(--steel)", display: "flex", flexDirection: "column", gap: 4, marginBottom: 10 }}>
+                    <div>
+                      Zone: <strong style={{ color: m.trapColor }}>{m.trapId || "—"}</strong> · Ring <strong>R{m.ring}</strong> · Est.{" "}
+                      <strong>~{m.marchSec}s</strong>
+                    </div>
+                    {selectedCity.memberId && (
+                      <div style={{ fontFamily: "var(--font-mono)", fontSize: 11.5 }}>
+                        Rally: {bp?.rallyScore ? fmtPower(bp.rallyScore) : "—"} · Lab: {lab ? `#${lab}` : "—"} · Pwr:{" "}
+                        {g?.power ? fmtPower(g.power) : "—"}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {selectedCity.memberId && (
+                  <button
+                    className="wsc-btn wsc-btn-sm"
+                    onClick={() =>
+                      commitConfig((prev) => ({
+                        ...prev,
+                        cities: prev.cities.map((c) => (c.id === selectedCity.id ? { ...c, memberId: "", locked: false } : c)),
+                      }))
+                    }
+                  >
+                    Unseat Player
+                  </button>
+                )}
+                <button
+                  className="wsc-btn wsc-btn-sm"
+                  style={{ color: "var(--danger)" }}
+                  onClick={() => {
+                    commitConfig((prev) => ({ ...prev, cities: prev.cities.filter((c) => c.id !== selectedCity.id) }));
+                    setSelected(null);
+                  }}
+                >
+                  <Trash2 size={12} /> Remove Slot
+                </button>
+              </div>
+            </div>
+          )}
+
+          {selectedTrap && (
+            <div className="wsc-card" style={{ padding: 14 }}>
+              <div style={{ fontWeight: 700, fontSize: 13.5, marginBottom: 8 }}>Bear Trap Settings ({selectedTrap.id})</div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 8 }}>
+                <div>
+                  <label className="wsc-label">Label</label>
+                  <input
+                    className="wsc-input"
+                    style={{ padding: "5px 8px", fontSize: 12 }}
+                    value={selectedTrap.label}
+                    onChange={(e) =>
+                      commitConfig((prev) => ({
+                        ...prev,
+                        traps: prev.traps.map((t) => (t.id === selectedTrap.id ? { ...t, label: e.target.value } : t)),
+                      }))
+                    }
+                  />
+                </div>
+                <div>
+                  <label className="wsc-label">UTC Time</label>
+                  <input
+                    className="wsc-input"
+                    style={{ padding: "5px 8px", fontSize: 12 }}
+                    placeholder="e.g. 14:00 UTC"
+                    value={selectedTrap.time || ""}
+                    onChange={(e) =>
+                      commitConfig((prev) => ({
+                        ...prev,
+                        traps: prev.traps.map((t) => (t.id === selectedTrap.id ? { ...t, time: e.target.value } : t)),
+                      }))
+                    }
+                  />
+                </div>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                <div style={{ display: "flex", gap: 5 }}>
+                  {TRAP_COLORS.map((col) => (
+                    <button
+                      key={col}
+                      type="button"
+                      onClick={() =>
+                        commitConfig((prev) => ({
+                          ...prev,
+                          traps: prev.traps.map((t) => (t.id === selectedTrap.id ? { ...t, color: col } : t)),
+                        }))
+                      }
+                      style={{
+                        width: 18,
+                        height: 18,
+                        borderRadius: 99,
+                        background: col,
+                        border: selectedTrap.color === col ? "2px solid #fff" : "1px solid rgba(255,255,255,0.2)",
+                        cursor: "pointer",
+                      }}
+                    />
+                  ))}
+                </div>
+                <button
+                  className="wsc-btn wsc-btn-sm"
+                  style={{ color: "var(--danger)" }}
+                  onClick={() => {
+                    commitConfig((prev) => ({ ...prev, traps: prev.traps.filter((t) => t.id !== selectedTrap.id) }));
+                    setSelected(null);
+                  }}
+                >
+                  <Trash2 size={12} /> Delete Trap
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Multi-Sort Auto-Fill Card */}
+          <div className="wsc-card" style={{ padding: 14 }}>
+            <div style={{ fontWeight: 700, fontSize: 13.5, marginBottom: 4, display: "flex", alignItems: "center", gap: 6 }}>
+              <Sparkles size={14} color="var(--frost)" /> Multi-Sort Auto-Fill
+            </div>
+            <div style={{ fontSize: 11.5, color: "var(--steel-dim)", marginBottom: 8 }}>
+              Priority order (missing values fall through cleanly; pinned Ring-1 leaders stay locked):
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 5, marginBottom: 10 }}>
+              {config.sortOrder.map((key, idx) => {
+                const label = BEAR_SORT_KEYS.find((k) => k.key === key)?.label || key;
+                return (
+                  <div
+                    key={key}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      padding: "6px 9px",
+                      borderRadius: 8,
+                      background: "rgba(12, 23, 38, 0.8)",
+                      border: "1px solid var(--border-soft)",
+                      fontSize: 12.5,
+                    }}
+                  >
+                    <span>
+                      <strong style={{ color: "var(--frost)", fontFamily: "var(--font-mono)", marginRight: 6 }}>{idx + 1}.</strong>
+                      {label}
+                    </span>
+                    <div style={{ display: "flex", gap: 3 }}>
+                      <button
+                        className="wsc-btn wsc-btn-sm"
+                        style={{ padding: "2px 5px" }}
+                        disabled={idx === 0}
+                        onClick={() => moveSortKey(idx, -1)}
+                        title="Move priority up"
+                      >
+                        <ArrowUp size={11} />
+                      </button>
+                      <button
+                        className="wsc-btn wsc-btn-sm"
+                        style={{ padding: "2px 5px" }}
+                        disabled={idx === config.sortOrder.length - 1}
+                        onClick={() => moveSortKey(idx, 1)}
+                        title="Move priority down"
+                      >
+                        <ArrowDown size={11} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <label style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 12, color: "var(--steel)", marginBottom: 5, cursor: "pointer" }}>
+              <input type="checkbox" checked={includeUnassigned} onChange={(e) => setIncludeUnassigned(e.target.checked)} />
+              Include members with no trap preference
+            </label>
+            <label style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 12, color: "var(--steel)", marginBottom: 10, cursor: "pointer" }}>
+              <input type="checkbox" checked={keepUnlockedSlots} onChange={(e) => setKeepUnlockedSlots(e.target.checked)} />
+              Keep existing city slot positions
+            </label>
+            <button className="wsc-btn wsc-btn-primary" style={{ width: "100%" }} onClick={runAutoFill}>
+              <Sparkles size={14} /> Auto-Fill Hive From Roster
+            </button>
+          </div>
+
+          {/* Searchable Unplaced Roster Pool */}
+          <div className="wsc-card" style={{ padding: 14, display: "flex", flexDirection: "column", gap: 8 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div style={{ fontWeight: 700, fontSize: 13.5, display: "flex", alignItems: "center", gap: 6 }}>
+                <Users size={14} color="var(--frost)" /> Unplaced Pool ({unplacedMembers.length})
+              </div>
+              <select
+                className="wsc-select"
+                style={{ width: 96, padding: "4px 6px", fontSize: 11.5 }}
+                value={poolFilter}
+                onChange={(e) => setPoolFilter(e.target.value)}
+              >
+                <option value="all">All traps</option>
+                <option value="BT1">BT1</option>
+                <option value="BT2">BT2</option>
+                <option value="BT3">BT3</option>
+                <option value="BT4">BT4</option>
+                <option value="OUTER">Outer</option>
+                <option value="none">No pref</option>
+              </select>
+            </div>
+            <input
+              className="wsc-input"
+              style={{ padding: "6px 9px", fontSize: 12.5 }}
+              placeholder="Search name, alias, Game ID…"
+              value={poolSearch}
+              onChange={(e) => setPoolSearch(e.target.value)}
+            />
+            <div style={{ maxHeight: 240, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 }}>
+              {unplacedMembers.length === 0 ? (
+                <div style={{ fontSize: 12, color: "var(--steel-dim)", padding: "12px 4px", textAlign: "center" }}>
+                  Everyone matching this filter is seated!
+                </div>
+              ) : (
+                unplacedMembers.map((m) => {
+                  const bp = profileById[m.id];
+                  const g = growthById[m.id];
+                  const lab = labyrinthRanks[m.id]?.rank;
+                  const onOther = otherMapByMember[m.id];
+                  const isPicking = placingMemberId === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        setPlacingMemberId(isPicking ? "" : m.id);
+                        if (!isPicking) setTool("city");
+                      }}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 6,
+                        padding: "6px 8px",
+                        borderRadius: 8,
+                        border: `1px solid ${isPicking ? "var(--frost)" : "var(--border-soft)"}`,
+                        background: isPicking ? "rgba(111, 203, 234, 0.16)" : "rgba(12, 23, 38, 0.72)",
+                        color: "var(--white)",
+                        cursor: "pointer",
+                        textAlign: "left",
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 12.5, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {m.name}
+                        </div>
+                        <div style={{ fontSize: 10.5, color: "var(--steel-dim)", fontFamily: "var(--font-mono)" }}>
+                          {bp?.primaryTrap ? `${bp.primaryTrap}${bp.secondaryTrap ? `+${bp.secondaryTrap}` : ""}` : "No pref"}
+                          {bp?.rallyScore ? ` · ${fmtPower(bp.rallyScore)}` : ""}
+                          {lab ? ` · #${lab}` : ""}
+                          {g?.power ? ` · ${fmtPower(g.power)}` : ""}
+                        </div>
+                        {onOther && (
+                          <div style={{ fontSize: 10, color: "var(--amber)" }}>Also on: {onOther}</div>
+                        )}
+                      </div>
+                      <span style={{ fontSize: 10.5, color: isPicking ? "var(--frost-bright)" : "var(--steel-dim)", flexShrink: 0 }}>
+                        {isPicking ? "Placing…" : "Place"}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+
+          {/* Delete map footer */}
+          <button
+            className="wsc-btn wsc-btn-sm"
+            style={{ color: "var(--danger)", alignSelf: "flex-end" }}
+            onClick={() => {
+              if (window.confirm(`Delete Bear Map "${mapRecord.name}"? Your Roster and Trap Preferences stay safe.`)) {
+                onDelete(mapRecord.id);
+              }
+            }}
+          >
+            <Trash2 size={12} /> Delete Map
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function BearMapTab({
+  bearMaps,
+  bearProfiles,
+  loading,
+  members,
+  growth,
+  onCreateMap,
+  onSaveMap,
+  onDeleteMap,
+  onSaveProfiles,
+  notify,
+}) {
+  const [openMapId, setOpenMapId] = useState(null);
+  const [showNew, setShowNew] = useState(false);
+  const [showProfiles, setShowProfiles] = useState(false);
+
+  const openMap = useMemo(() => (bearMaps || []).find((m) => m.id === openMapId) || null, [bearMaps, openMapId]);
+
+  if (loading) {
+    return (
+      <div className="wsc-card" style={{ textAlign: "center", padding: 36, color: "var(--steel)" }}>
+        Loading Bear Maps…
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {openMap ? (
+        <BearMapEditor
+          key={openMap.id}
+          mapRecord={openMap}
+          allMaps={bearMaps}
+          members={members}
+          growth={growth}
+          bearProfiles={bearProfiles}
+          onBack={() => setOpenMapId(null)}
+          onSave={onSaveMap}
+          onDelete={async (id) => {
+            await onDeleteMap(id);
+            setOpenMapId(null);
+          }}
+          onOpenProfiles={() => setShowProfiles(true)}
+          notify={notify}
+        />
+      ) : (
+        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <div
+            className="wsc-card"
+            style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12 }}
+          >
+            <div>
+              <div style={{ fontWeight: 700, fontSize: 16, display: "flex", alignItems: "center", gap: 8 }}>
+                <MapIcon size={17} color="var(--frost)" /> Bear Trap Hive Maps
+              </div>
+              <div style={{ fontSize: 12.5, color: "var(--steel-dim)", marginTop: 3 }}>
+                Supports NFG&apos;s State 713 multi-trap hive (BT1–BT3) plus separate linked maps (e.g. BT4) — powered by shared Trap Preferences &amp; Bear Rally Scores.
+              </div>
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button className="wsc-btn" onClick={() => setShowProfiles(true)}>
+                <Sliders size={14} /> Trap Prefs &amp; Rally Scores ({(bearProfiles || []).length})
+              </button>
+              <button className="wsc-btn wsc-btn-primary" onClick={() => setShowNew(true)}>
+                <Plus size={14} /> New Bear Map
+              </button>
+            </div>
+          </div>
+
+          {!bearMaps || bearMaps.length === 0 ? (
+            <EmptyState
+              icon={MapIcon}
+              title="No Bear Maps yet"
+              body="Create NFG's State 713 starter map (BT1 + BT2 + BT3) or a standalone Trap 4 hive, then auto-fill directly from your live Roster."
+              action={
+                <button className="wsc-btn wsc-btn-primary" onClick={() => setShowNew(true)}>
+                  <Plus size={14} /> Create First Bear Map
+                </button>
+              }
+            />
+          ) : (
+            <div className="wsc-grid" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))" }}>
+              {bearMaps.map((m) => {
+                const traps = m.config?.traps || [];
+                const cities = m.config?.cities || [];
+                const seated = cities.filter((c) => c.memberId).length;
+                return (
+                  <div
+                    key={m.id}
+                    className="wsc-card wsc-card-interactive"
+                    onClick={() => setOpenMapId(m.id)}
+                    style={{ display: "flex", flexDirection: "column", gap: 10 }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+                      <div>
+                        <div style={{ fontWeight: 700, fontSize: 15 }}>{m.name}</div>
+                        <div style={{ fontSize: 12, color: "var(--steel-dim)", marginTop: 2 }}>
+                          {m.date ? fmtDate(m.date) : "Saved hive layout"}
+                        </div>
+                      </div>
+                      <button
+                        className="wsc-btn wsc-btn-sm"
+                        title="Clone map"
+                        onClick={async (e) => {
+                          e.stopPropagation();
+                          const created = await onCreateMap({
+                            name: `${m.name} (Copy)`,
+                            date: todayStr(),
+                            config: JSON.parse(JSON.stringify(normalizeConfig(m.config))),
+                          });
+                          if (created) setOpenMapId(created.id);
+                        }}
+                      >
+                        <Copy size={12} />
+                      </button>
+                    </div>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+                      {traps.map((t) => (
+                        <span
+                          key={t.id}
+                          style={{
+                            fontSize: 11,
+                            fontWeight: 700,
+                            padding: "2px 8px",
+                            borderRadius: 99,
+                            background: `${t.color || "#6FCBEA"}22`,
+                            border: `1px solid ${t.color || "#6FCBEA"}66`,
+                            color: t.color || "#6FCBEA",
+                          }}
+                        >
+                          {t.label}
+                          {t.time ? ` · ${t.time}` : ""}
+                        </span>
+                      ))}
+                    </div>
+                    <div style={{ fontSize: 12, color: "var(--steel)", fontFamily: "var(--font-mono)" }}>
+                      {seated} players seated · {(m.config?.banners || []).length} banners · {(m.config?.mines || []).length} mines
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {showNew && (
+        <NewBearMapModal
+          bearMaps={bearMaps || []}
+          onClose={() => setShowNew(false)}
+          onCreate={async (payload) => {
+            const created = await onCreateMap(payload);
+            setShowNew(false);
+            if (created) setOpenMapId(created.id);
+          }}
+        />
+      )}
+
+      {showProfiles && (
+        <BearProfilesModal
+          members={members}
+          growth={growth}
+          bearProfiles={bearProfiles}
+          onSaveBatch={onSaveProfiles}
+          onClose={() => setShowProfiles(false)}
+        />
+      )}
+    </>
+  );
+}
