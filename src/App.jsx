@@ -79,6 +79,7 @@ export default function App() {
   const [bearProfiles, setBearProfiles] = useState(null);
   const [bearLoading, setBearLoading] = useState(false);
   const bearLoadedRef = useRef(false);
+  const bearFetchInFlightRef = useRef(false);
 
   const [showConfig, setShowConfig] = useState(false);
   const [memberModal, setMemberModal] = useState(null);
@@ -197,30 +198,26 @@ export default function App() {
 
   // Lazy-load Bear Maps & Bear Profiles on demand when user first opens the Bear Map tab (0 startup overhead)
   useEffect(() => {
-    if (!userId || tab !== "bearmap" || bearMaps !== null || bearLoading) return;
-    let cancelled = false;
+    if (!userId || tab !== "bearmap" || bearLoadedRef.current || bearFetchInFlightRef.current) return;
+    bearFetchInFlightRef.current = true;
     setBearLoading(true);
     fetchBearData()
       .then((res) => {
-        if (cancelled) return;
         bearLoadedRef.current = true;
         setBearMaps(res.bearMaps);
         setBearProfiles(res.bearProfiles);
       })
       .catch((err) => {
-        if (cancelled) return;
         console.error("Failed to load bear maps:", err);
         notify(`Couldn't load Bear Maps: ${err?.message || "network error"}`, "error");
         setBearMaps([]);
         setBearProfiles([]);
       })
       .finally(() => {
-        if (!cancelled) setBearLoading(false);
+        bearFetchInFlightRef.current = false;
+        setBearLoading(false);
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [userId, tab, bearMaps, bearLoading, notify]);
+  }, [userId, tab, notify]);
 
   const reliability = useMemo(() => computeReliability(participation, events, todayStr()), [participation, events]);
   const labyrinthRanks = useMemo(() => computeLabyrinthRanks(growth, members), [growth, members]);
