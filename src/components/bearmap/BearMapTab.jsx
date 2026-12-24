@@ -40,6 +40,7 @@ import {
   buildPresetConfig,
   canPlaceRect,
   cityMetrics,
+  formatGameXY,
   normalizeConfig,
   parseBearProfilePaste,
   parseBearScore,
@@ -273,13 +274,13 @@ function BearProfilesModal({ members, growth, bearProfiles, onSaveBatch, onClose
           }}
         >
           <div style={{ fontSize: 12, color: "var(--steel)", marginBottom: 6 }}>
-            Paste lines from Discord or Sheets — supports <code>Name, BT1, 2.4B</code>, <code>Name | BT1 + BT3 | 1.8B</code>, or <code>Name - BT2</code>:
+            Paste lines from Discord or NFG Bear Form — supports <code>Name, 15:30, 4.8b</code>, <code>Name | 15:30+SIN | 3.1b</code>, <code>Name, BOTH, 2.5b</code>, or <code>Name, BT1, 2.4B</code>:
           </div>
           <textarea
             className="wsc-input"
             rows={4}
             style={{ width: "100%", fontFamily: "var(--font-mono)", fontSize: 12 }}
-            placeholder={"SleepyWhale, BT1, 2.4B\nPOP~ | BT1 + BT3 | 1.85B\nNEMESIS, BT2, 950M"}
+            placeholder={"vikenti, 20:30, 8b-10b\nNeevilwtired, 15:30+SIN, 3.1b\nCossack UKR, BOTH, 2.5b"}
             value={pasteText}
             onChange={(e) => setPasteText(e.target.value)}
           />
@@ -422,6 +423,7 @@ function BearMapEditor({
   const [tool, setTool] = useState("select"); // select | city | trap | banner | hq | mine | terrain | border | eraser
   const [mineKind, setMineKind] = useState("iron");
   const [layers, setLayers] = useState({ cities: true, banners: true, mines: true, rings: true, fixed: true });
+  const [trapFilter, setTrapFilter] = useState("ALL");
   const [selected, setSelected] = useState(null); // { type, id }
   const [placingMemberId, setPlacingMemberId] = useState("");
   const [poolSearch, setPoolSearch] = useState("");
@@ -431,10 +433,12 @@ function BearMapEditor({
 
   const canvasRef = useRef(null);
   const containerRef = useRef(null);
-  const [canvasSize, setCanvasSize] = useState({ w: 760, h: 540 });
-  const [viewport, setViewport] = useState({ tileSize: 16, offsetX: 20, offsetY: 20 });
+  const [canvasSize, setCanvasSize] = useState({ w: 0, h: 0 });
+  const [viewport, setViewport] = useState({ tileSize: 20, offsetX: 20, offsetY: 20 });
   const [hoverCell, setHoverCell] = useState(null);
   const dragRef = useRef(null); // { mode: 'pan'|'move'|'paint', ... }
+  const pointersRef = useRef(new Map()); // active touch/pointer positions for 2-finger pinch zoom
+  const pinchRef = useRef(null); // { startDist, startTS, startOX, startOY, midX, midY }
 
   const memberById = useMemo(() => Object.fromEntries((members || []).map((m) => [m.id, m])), [members]);
   const growthById = useMemo(() => Object.fromEntries((growth || []).map((g) => [g.memberId, g])), [growth]);
@@ -505,10 +509,10 @@ function BearMapEditor({
     return () => ro.disconnect();
   }, []);
 
-  // Auto-fit once on initial load
+  // Auto-fit once on initial load after ResizeObserver measures the real container size
   const fittedRef = useRef(false);
   useEffect(() => {
-    if (!fittedRef.current && canvasSize.w > 280) {
+    if (!fittedRef.current && canvasSize.w > 0 && canvasSize.h > 0) {
       setViewport(computeFitViewport(config, canvasSize.w, canvasSize.h));
       fittedRef.current = true;
     }
@@ -527,10 +531,37 @@ function BearMapEditor({
     return null;
   }, [tool, hoverCell, config, occ]);
 
+  // Native non-passive wheel listener on the full map container: cursor-anchored zoom that NEVER scrolls or zooms Edge
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const handleWheel = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const canvas = canvasRef.current;
+      const rect = (canvas || container).getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      const factor = e.deltaY < 0 ? 1.12 : 0.89;
+      setViewport((v) => {
+        const nextTS = Math.max(10, Math.min(54, v.tileSize * factor));
+        if (Math.abs(nextTS - v.tileSize) < 0.01) return v;
+        const ratio = nextTS / v.tileSize;
+        return {
+          tileSize: nextTS,
+          offsetX: mx - (mx - v.offsetX) * ratio,
+          offsetY: my - (my - v.offsetY) * ratio,
+        };
+      });
+    };
+    container.addEventListener("wheel", handleWheel, { passive: false });
+    return () => container.removeEventListener("wheel", handleWheel);
+  }, []);
+
   // Single 60 FPS Canvas draw pass whenever state changes
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas || canvasSize.w <= 0 || canvasSize.h <= 0) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     if (canvas.width !== canvasSize.w * dpr || canvas.height !== canvasSize.h * dpr) {
       canvas.width = canvasSize.w * dpr;
@@ -548,8 +579,9 @@ function BearMapEditor({
       selected,
       hoverCell,
       ghost,
+      trapFilter,
     });
-  }, [canvasSize, config, viewport, layers, memberById, selected, hoverCell, ghost]);
+  }, [canvasSize, config, viewport, layers, memberById, selected, hoverCell, ghost, trapFilter]);
 
   const getPointerCoords = (e) => {
     const rect = canvasRef.current.getBoundingClientRect();
@@ -637,9 +669,25 @@ function BearMapEditor({
   const onPointerDown = (e) => {
     e.currentTarget.setPointerCapture(e.pointerId);
     const { sx, sy } = getPointerCoords(e);
+    pointersRef.current.set(e.pointerId, { sx, sy });
+
+    // 2-finger pinch-to-zoom on touch screens
+    if (pointersRef.current.size === 2) {
+      dragRef.current = null;
+      const [p1, p2] = [...pointersRef.current.values()];
+      pinchRef.current = {
+        startDist: Math.max(10, Math.hypot(p2.sx - p1.sx, p2.sy - p1.sy)),
+        startTS: viewport.tileSize,
+        startOX: viewport.offsetX,
+        startOY: viewport.offsetY,
+        midX: (p1.sx + p2.sx) / 2,
+        midY: (p1.sy + p2.sy) / 2,
+      };
+      return;
+    }
+
     const { gx, gy } = screenToGrid(sx, sy, viewport);
 
-    // Middle click or Shift+drag always pans
     if (e.button === 1 || e.shiftKey) {
       dragRef.current = { mode: "pan", startX: sx, startY: sy, origOX: viewport.offsetX, origOY: viewport.offsetY };
       return;
@@ -648,7 +696,6 @@ function BearMapEditor({
     if (tool === "select") {
       const hit = occ.get(tileKey(gx, gy));
       if (hit && (hit.type === "city" || hit.type === "trap" || hit.type === "hq")) {
-        // If we are placing a picked Roster member onto an existing city slot, seat them right away!
         if (placingMemberId && hit.type === "city") {
           commitConfig((prev) => ({
             ...prev,
@@ -688,6 +735,26 @@ function BearMapEditor({
 
   const onPointerMove = (e) => {
     const { sx, sy } = getPointerCoords(e);
+    if (pointersRef.current.has(e.pointerId)) {
+      pointersRef.current.set(e.pointerId, { sx, sy });
+    }
+
+    if (pointersRef.current.size === 2 && pinchRef.current) {
+      const [p1, p2] = [...pointersRef.current.values()];
+      const curDist = Math.max(10, Math.hypot(p2.sx - p1.sx, p2.sy - p1.sy));
+      const p = pinchRef.current;
+      const nextTS = Math.max(10, Math.min(54, p.startTS * (curDist / p.startDist)));
+      const ratio = nextTS / p.startTS;
+      const curMidX = (p1.sx + p2.sx) / 2;
+      const curMidY = (p1.sy + p2.sy) / 2;
+      setViewport({
+        tileSize: nextTS,
+        offsetX: curMidX - (p.midX - p.startOX) * ratio,
+        offsetY: curMidY - (p.midY - p.startOY) * ratio,
+      });
+      return;
+    }
+
     const { gx, gy } = screenToGrid(sx, sy, viewport);
     setHoverCell(gx >= 0 && gy >= 0 && gx < config.width && gy < config.height ? { gx, gy } : null);
 
@@ -708,6 +775,9 @@ function BearMapEditor({
   };
 
   const onPointerUp = (e) => {
+    pointersRef.current.delete(e.pointerId);
+    if (pointersRef.current.size < 2) pinchRef.current = null;
+
     const d = dragRef.current;
     dragRef.current = null;
     if (!d || d.mode !== "move" || !d.moved) return;
@@ -716,7 +786,6 @@ function BearMapEditor({
     const { gx, gy } = screenToGrid(sx, sy, viewport);
     const hit = d.hit;
 
-    // Dragging a city onto another city -> instant player swap!
     if (hit.type === "city") {
       const targetHit = occ.get(tileKey(gx, gy));
       if (targetHit && targetHit.type === "city" && targetHit.id !== hit.id) {
@@ -760,24 +829,32 @@ function BearMapEditor({
     }
   };
 
-  const zoomBy = (delta) => {
+  const zoomBy = (factor) => {
     setViewport((v) => {
-      const nextTS = Math.max(8, Math.min(42, v.tileSize + delta));
-      if (nextTS === v.tileSize) return v;
+      const nextTS = Math.max(10, Math.min(54, v.tileSize * factor));
+      if (Math.abs(nextTS - v.tileSize) < 0.01) return v;
       const ratio = nextTS / v.tileSize;
       const cx = canvasSize.w / 2;
       const cy = canvasSize.h / 2;
       return {
         tileSize: nextTS,
-        offsetX: Math.round(cx - (cx - v.offsetX) * ratio),
-        offsetY: Math.round(cy - (cy - v.offsetY) * ratio),
+        offsetX: cx - (cx - v.offsetX) * ratio,
+        offsetY: cy - (cy - v.offsetY) * ratio,
       };
     });
   };
 
-  const onWheel = (e) => {
-    e.preventDefault();
-    zoomBy(e.deltaY < 0 ? 2 : -2);
+  const centerOnCity = (city) => {
+    if (!city) return;
+    setSelected({ type: "city", id: city.id });
+    setViewport((v) => {
+      const nextTS = Math.max(v.tileSize, 26);
+      return {
+        tileSize: nextTS,
+        offsetX: Math.round(canvasSize.w / 2 - (city.x + 1) * nextTS),
+        offsetY: Math.round(canvasSize.h / 2 - (city.y + 1) * nextTS),
+      };
+    });
   };
 
   // Multi-sort priority reorder
@@ -840,6 +917,12 @@ function BearMapEditor({
     () => config.cities.filter((c) => c.memberId && memberById[c.memberId]?.status === "left").length,
     [config.cities, memberById]
   );
+
+  const seatedCitiesSorted = useMemo(() => {
+    return config.cities
+      .filter((c) => c.memberId && memberById[c.memberId])
+      .sort((a, b) => memberById[a.memberId].name.localeCompare(memberById[b.memberId].name));
+  }, [config.cities, memberById]);
 
   const selectedCity = selected?.type === "city" ? config.cities.find((c) => c.id === selected.id) : null;
   const selectedTrap = selected?.type === "trap" ? config.traps.find((t) => t.id === selected.id) : null;
@@ -966,28 +1049,56 @@ function BearMapEditor({
               {label}
             </button>
           ))}
-          <button className="wsc-btn wsc-btn-sm" style={{ padding: "5px 7px" }} onClick={() => zoomBy(-3)} title="Zoom out">
-            <ZoomOut size={13} />
-          </button>
-          <button
-            className="wsc-btn wsc-btn-sm"
-            style={{ padding: "5px 7px" }}
-            onClick={() => setViewport(computeFitViewport(config, canvasSize.w, canvasSize.h))}
-            title="Fit map to screen"
-          >
-            <Maximize2 size={13} />
-          </button>
-          <button className="wsc-btn wsc-btn-sm" style={{ padding: "5px 7px" }} onClick={() => zoomBy(3)} title="Zoom in">
-            <ZoomIn size={13} />
-          </button>
         </div>
+      </div>
+
+      {/* Trap Filter Pills + Jump-to-Player Bar */}
+      <div
+        className="wsc-card"
+        style={{ padding: "8px 14px", display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}
+      >
+        <button className={`wsc-chip ${trapFilter === "ALL" ? "active" : ""}`} onClick={() => setTrapFilter("ALL")}>
+          ALL
+        </button>
+        {config.traps.map((t) => (
+          <button
+            key={t.id}
+            className={`wsc-chip ${trapFilter === t.id ? "active" : ""}`}
+            style={trapFilter === t.id ? { borderColor: t.color, color: t.color } : undefined}
+            onClick={() => setTrapFilter(t.id)}
+          >
+            {t.label}
+            {t.time ? ` · ${t.time}` : ""}
+          </button>
+        ))}
+        {config.traps.length >= 2 && (
+          <button className={`wsc-chip ${trapFilter === "BRIDGE" ? "active" : ""}`} onClick={() => setTrapFilter("BRIDGE")}>
+            Bridge (Multi-Trap)
+          </button>
+        )}
+        <select
+          className="wsc-select"
+          style={{ marginLeft: "auto", width: 195, padding: "5px 8px", fontSize: 12 }}
+          value={selectedCity?.id || ""}
+          onChange={(e) => {
+            const c = config.cities.find((x) => x.id === e.target.value);
+            if (c) centerOnCity(c);
+          }}
+        >
+          <option value="">Jump to seated player… ({seatedCitiesSorted.length})</option>
+          {seatedCitiesSorted.map((c) => (
+            <option key={c.id} value={c.id}>
+              {memberById[c.memberId]?.name} ({formatGameXY(c.x, c.y, config)})
+            </option>
+          ))}
+        </select>
       </div>
 
       {/* Main Split: 60 FPS Canvas + Right Tactical Inspector / Multi-Sort / Roster Pool */}
       <div className="wsc-bear-workspace">
         <div
           ref={containerRef}
-          className="wsc-card"
+          className="wsc-card wsc-bear-canvas-wrap"
           style={{ padding: 0, overflow: "hidden", position: "relative", minHeight: 380 }}
         >
           {placingMemberId && (
@@ -1015,6 +1126,22 @@ function BearMapEditor({
               </button>
             </div>
           )}
+          <div className="wsc-bear-zoom-fabs">
+            <button type="button" className="wsc-bear-fab" onClick={() => zoomBy(1.18)} title="Zoom in">
+              <ZoomIn size={15} />
+            </button>
+            <button type="button" className="wsc-bear-fab" onClick={() => zoomBy(0.84)} title="Zoom out">
+              <ZoomOut size={15} />
+            </button>
+            <button
+              type="button"
+              className="wsc-bear-fab"
+              onClick={() => setViewport(computeFitViewport(config, canvasSize.w, canvasSize.h))}
+              title="Fit map"
+            >
+              <Maximize2 size={14} />
+            </button>
+          </div>
           <canvas
             ref={canvasRef}
             style={{
@@ -1027,8 +1154,8 @@ function BearMapEditor({
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
+            onPointerCancel={onPointerUp}
             onPointerLeave={() => setHoverCell(null)}
-            onWheel={onWheel}
           />
           <div
             style={{
@@ -1043,10 +1170,10 @@ function BearMapEditor({
               gap: 8,
             }}
           >
-            <span>Tip: Drag empty space (or Shift+drag) to pan · Scroll to zoom · Drag city onto city to instant-swap</span>
+            <span>Drag empty space to pan · Scroll / pinch to zoom · Drag city onto city to swap</span>
             {hoverCell && (
               <span style={{ fontFamily: "var(--font-mono)", color: "var(--frost)" }}>
-                Grid ({hoverCell.gx}, {hoverCell.gy})
+                {formatGameXY(hoverCell.gx, hoverCell.gy, config)}
               </span>
             )}
           </div>
@@ -1083,7 +1210,7 @@ function BearMapEditor({
                   <div style={{ fontSize: 12, color: "var(--steel)", display: "flex", flexDirection: "column", gap: 4, marginBottom: 10 }}>
                     <div>
                       Zone: <strong style={{ color: m.trapColor }}>{m.trapId || "—"}</strong> · Ring <strong>R{m.ring}</strong> · Est.{" "}
-                      <strong>~{m.marchSec}s</strong>
+                      <strong>~{m.marchSec}s</strong> · <span style={{ fontFamily: "var(--font-mono)", color: "var(--frost)" }}>{formatGameXY(selectedCity.x, selectedCity.y, config)}</span>
                     </div>
                     {selectedCity.memberId && (
                       <div style={{ fontFamily: "var(--font-mono)", fontSize: 11.5 }}>

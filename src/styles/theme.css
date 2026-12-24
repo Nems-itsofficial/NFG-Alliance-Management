@@ -993,6 +993,46 @@
   align-items: start;
 }
 
+.wsc-bear-canvas-wrap {
+  overscroll-behavior: contain;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.wsc-bear-zoom-fabs {
+  position: absolute;
+  right: 12px;
+  bottom: 44px;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wsc-bear-fab {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: rgba(11, 22, 36, 0.92);
+  border: 1px solid var(--border-strong);
+  color: var(--white);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  transition: border-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
+}
+
+.wsc-bear-fab:hover {
+  border-color: var(--frost-bright);
+  color: var(--frost-bright);
+}
+
+.wsc-bear-fab:active {
+  transform: scale(0.95);
+}
+
 @media (max-width: 980px) {
   .wsc-foundry-grid {
     grid-template-columns: 1fr;

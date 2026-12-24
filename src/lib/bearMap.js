@@ -8,13 +8,13 @@ export const BEAR_SORT_KEYS = [
 
 export const DEFAULT_SORT_ORDER = ["rally_score", "labyrinth", "power"];
 
-export const TRAP_COLORS = ["#6FCBEA", "#F0AD4E", "#B14EFF", "#55C98E", "#FF6B9D", "#F2D44C"];
+export const TRAP_COLORS = ["#F59E0B", "#38BDF8", "#10B981", "#B14EFF", "#FF6B9D", "#F2D44C"];
 
 export const TRAP_PREF_OPTIONS = [
   { value: "", label: "No preference" },
-  { value: "BT1", label: "BT1 (Trap 1)" },
-  { value: "BT2", label: "BT2 (Trap 2)" },
-  { value: "BT3", label: "BT3 (Trap 3)" },
+  { value: "BT1", label: "BT1 (15:30 UTC)" },
+  { value: "BT2", label: "BT2 (20:30 UTC)" },
+  { value: "BT3", label: "BT3 (SIN 1)" },
   { value: "BT4", label: "BT4 (Trap 4)" },
   { value: "OUTER", label: "Outer / HQ Tail" },
 ];
@@ -64,16 +64,30 @@ export function estMarchSeconds(d) {
   return Math.max(11, Math.round(11 + Math.max(0, d - 2.5) * 1.15));
 }
 
+/**
+ * Converts grid tile (x, y) to calibrated in-game Whiteout Survival (X, Y) coordinates.
+ * Calibrated to NFG State 713: originX=533, originY=436 -> Red Panda (9,5)=X:542 Y:431, SeSe (21,5)=X:554 Y:431.
+ */
+export function tileToGameXY(x, y, rawConfig) {
+  const cfg = normalizeConfig(rawConfig);
+  return { x: cfg.originX + x, y: cfg.originY - y };
+}
+
+export function formatGameXY(x, y, rawConfig) {
+  const pt = tileToGameXY(x, y, rawConfig);
+  return `X:${pt.x} Y:${pt.y}`;
+}
+
 export function normalizeConfig(raw) {
   const cfg = raw && typeof raw === "object" ? raw : {};
   const validSortKeys = new Set(BEAR_SORT_KEYS.map((k) => k.key));
   const rawSort = Array.isArray(cfg.sortOrder) ? cfg.sortOrder.filter((k) => validSortKeys.has(k)) : [];
   const sortOrder = [...new Set([...rawSort, ...DEFAULT_SORT_ORDER])];
   return {
-    width: Math.max(24, Math.min(80, Number(cfg.width) || 52)),
-    height: Math.max(24, Math.min(80, Number(cfg.height) || 52)),
-    anchorX: Number.isFinite(Number(cfg.anchorX)) ? Number(cfg.anchorX) : 546,
-    anchorY: Number.isFinite(Number(cfg.anchorY)) ? Number(cfg.anchorY) : 427,
+    width: Math.max(20, Math.min(80, Number(cfg.width) || 30)),
+    height: Math.max(20, Math.min(80, Number(cfg.height) || 24)),
+    originX: Number.isFinite(Number(cfg.originX)) ? Number(cfg.originX) : 533,
+    originY: Number.isFinite(Number(cfg.originY)) ? Number(cfg.originY) : 436,
     fixedLocked: cfg.fixedLocked !== false,
     mines: Array.isArray(cfg.mines) ? cfg.mines : [],
     terrain: Array.isArray(cfg.terrain) ? cfg.terrain : [],
@@ -142,25 +156,21 @@ export function canPlaceRect(rawConfig, x, y, w, h, { ignoreType = null, ignoreI
 }
 
 /**
- * Generates an NFG State 713 starter layout:
- * - BT1 (SW), BT2 (NE), BT3 (right next to BT1 on the NW/W flank)
- * - SE Alliance HQ + tight banner cages around traps & HQ
- * - 6 fixed 2x2 Alliance Resource Mines + outer SW/N/E mountains
+ * Starter Bear Map presets.
+ * - nfg_713: Calibrated directly to NFG's real 30x24 State 713 hive layout
+ *   (BT 2 @ 20:30 UTC, BT 1 @ 15:30 UTC, SIN 1, LAKE, IRON mine, NFG HQ, and 22 real banners/spacers).
  */
 export function buildPresetConfig(presetId) {
   if (presetId === "pinwheel_1b") {
-    const traps = [{ id: "BT1", label: "BT1", alliance: "NFG", time: "14:00 UTC", color: TRAP_COLORS[0], x: 20, y: 20 }];
-    // 1 banner touching the top-right corner of the 3x3 trap -> allows 8 direct-touch + 4 1-tile Ring-1 spots
-    const banners = [tileKey(23, 20)];
     return normalizeConfig({
-      width: 44,
-      height: 44,
-      anchorX: 546,
-      anchorY: 427,
+      width: 30,
+      height: 24,
+      originX: 533,
+      originY: 436,
       fixedLocked: true,
-      traps,
-      hqs: [{ id: "hq1", label: "NFG HQ", x: 20, y: 31 }],
-      banners,
+      traps: [{ id: "BT1", label: "BT 1", alliance: "NFG", time: "15:30 UTC", color: TRAP_COLORS[0], x: 13, y: 10 }],
+      hqs: [{ id: "hq1", label: "NFG HQ", x: 13, y: 20 }],
+      banners: [tileKey(16, 10)],
       mines: [],
       terrain: [],
       borders: [],
@@ -170,18 +180,15 @@ export function buildPresetConfig(presetId) {
   }
 
   if (presetId === "cross_3b") {
-    const traps = [{ id: "BT1", label: "BT1", alliance: "NFG", time: "14:00 UTC", color: TRAP_COLORS[0], x: 20, y: 20 }];
-    // 3 banners framing the trap in a symmetrical cross -> clean 4-quadrant alignment
-    const banners = [tileKey(21, 19), tileKey(19, 21), tileKey(23, 21)];
     return normalizeConfig({
-      width: 44,
-      height: 44,
-      anchorX: 546,
-      anchorY: 427,
+      width: 30,
+      height: 24,
+      originX: 533,
+      originY: 436,
       fixedLocked: true,
-      traps,
-      hqs: [{ id: "hq1", label: "NFG HQ", x: 20, y: 31 }],
-      banners,
+      traps: [{ id: "BT1", label: "BT 1", alliance: "NFG", time: "15:30 UTC", color: TRAP_COLORS[0], x: 13, y: 10 }],
+      hqs: [{ id: "hq1", label: "NFG HQ", x: 13, y: 20 }],
+      banners: [tileKey(14, 9), tileKey(12, 11), tileKey(16, 11)],
       mines: [],
       terrain: [],
       borders: [],
@@ -191,17 +198,15 @@ export function buildPresetConfig(presetId) {
   }
 
   if (presetId === "trap4_standalone") {
-    const traps = [{ id: "BT4", label: "BT4", alliance: "NFG", time: "", color: TRAP_COLORS[3], x: 20, y: 20 }];
-    const banners = [tileKey(23, 20)];
     return normalizeConfig({
-      width: 44,
-      height: 44,
-      anchorX: 546,
-      anchorY: 427,
+      width: 30,
+      height: 24,
+      originX: 533,
+      originY: 436,
       fixedLocked: true,
-      traps,
-      hqs: [{ id: "hq1", label: "HQ", x: 20, y: 31 }],
-      banners,
+      traps: [{ id: "BT4", label: "BT 4", alliance: "NFG", time: "", color: TRAP_COLORS[3], x: 13, y: 10 }],
+      hqs: [{ id: "hq1", label: "HQ", x: 13, y: 20 }],
+      banners: [tileKey(16, 10)],
       mines: [],
       terrain: [],
       borders: [],
@@ -210,56 +215,42 @@ export function buildPresetConfig(presetId) {
     });
   }
 
-  // Default: NFG State 713 (BT1 SW + BT2 NE + BT3 right next to BT1 + SE HQ + banner cages + fixed mines + border mountains)
+  // Exact calibrated NFG State 713 30x24 hive layout (Red Panda's calibrated grid)
   const traps = [
-    { id: "BT1", label: "BT1", alliance: "NFG", time: "14:00 UTC", color: TRAP_COLORS[0], x: 18, y: 25 },
-    { id: "BT2", label: "BT2", alliance: "NFG", time: "20:00 UTC", color: TRAP_COLORS[1], x: 30, y: 15 },
-    { id: "BT3", label: "BT3", alliance: "NFG", time: "", color: TRAP_COLORS[2], x: 11, y: 17 },
+    { id: "BT2", label: "BT 2", alliance: "NFG", time: "20:30 UTC", color: "#38BDF8", x: 8, y: 8 },
+    { id: "BT1", label: "BT 1", alliance: "NFG", time: "15:30 UTC", color: "#F59E0B", x: 19, y: 8 },
+    { id: "BT3", label: "SIN 1", alliance: "SIN", time: "SIN ZONE", color: "#10B981", x: 21, y: 19 },
   ];
-  const hqs = [{ id: "hq1", label: "NFG HQ", x: 28, y: 35 }];
-  const mines = [
-    { id: "mine1", x: 23, y: 32, kind: "iron" },
-    { id: "mine2", x: 24, y: 9, kind: "coal" },
-    { id: "mine3", x: 39, y: 17, kind: "wood" },
-    { id: "mine4", x: 36, y: 31, kind: "meat" },
-    { id: "mine5", x: 10, y: 33, kind: "iron" },
-    { id: "mine6", x: 6, y: 21, kind: "coal" },
-  ];
-  // Banner rings loosely reflecting State 713 banner placements around BT1, BT2 & SE HQ
-  const banners = [
-    // Around BT1 (18,25..20,27)
-    tileKey(17, 25), tileKey(17, 27), tileKey(21, 25), tileKey(21, 27), tileKey(19, 28),
-    // Around BT2 (30,15..32,17)
-    tileKey(29, 15), tileKey(29, 17), tileKey(33, 15), tileKey(33, 17), tileKey(31, 18),
-    // Around BT3 (11,17..13,19)
-    tileKey(14, 17),
-    // Around SE HQ (28,35..30,37)
-    tileKey(31, 36), tileKey(31, 37), tileKey(29, 38),
-  ];
-  // Outer SW, N, and E mountains (never blocking central hive)
+  const hqs = [{ id: "hq1", label: "NFG", x: 9, y: 21 }];
+  const mines = [{ id: "iron1", x: 9, y: 16, kind: "iron" }];
+
+  // Lake (5x3) at c=25..29, r=0..2
   const terrain = [];
-  const paintBlob = (cx, cy, r) => {
-    for (let dy = -r; dy <= r; dy++) {
-      for (let dx = -r; dx <= r; dx++) {
-        if (dx * dx + dy * dy <= r * r) terrain.push(tileKey(cx + dx, cy + dy));
-      }
+  for (let r = 0; r < 3; r++) {
+    for (let c = 25; c < 30; c++) {
+      terrain.push(tileKey(c, r));
     }
-  };
-  paintBlob(7, 43, 3);  // SW mountain
-  paintBlob(34, 4, 2);  // N mountain
-  paintBlob(45, 29, 2); // E mountain
+  }
+
+  // Exact 22 1x1 banners/spacers from NFG's layout
+  const banners = [
+    [7, 0], [14, 0], [21, 0], [0, 3], [29, 4], [0, 10],
+    [7, 7], [11, 7], [18, 7], [22, 7], [7, 11], [11, 11],
+    [18, 11], [22, 11], [29, 11], [0, 17], [5, 20],
+    [20, 18], [24, 18], [20, 22], [24, 22], [28, 18],
+  ].map(([c, r]) => tileKey(c, r));
 
   return normalizeConfig({
-    width: 54,
-    height: 52,
-    anchorX: 546,
-    anchorY: 427,
+    width: 30,
+    height: 24,
+    originX: 533,
+    originY: 436,
     fixedLocked: true,
     traps,
     hqs,
     mines,
-    banners: [...new Set(banners)],
-    terrain: [...new Set(terrain)],
+    banners,
+    terrain,
     borders: [],
     cities: [],
     sortOrder: [...DEFAULT_SORT_ORDER],
@@ -267,7 +258,7 @@ export function buildPresetConfig(presetId) {
 }
 
 export const BEAR_PRESETS = [
-  { id: "nfg_713", label: "NFG State 713 (BT1 + BT2 + BT3)", hint: "SW BT1, NE BT2, adjacent BT3, SE HQ, banner cages & 6 fixed mines" },
+  { id: "nfg_713", label: "NFG State 713 (BT1 15:30 · BT2 20:30 · SIN 1)", hint: "Calibrated 30×24 NFG grid with real X/Y coords, Lake, Iron mine, NFG HQ & 22 banners" },
   { id: "pinwheel_1b", label: "1-Banner Pinwheel (Max Density)", hint: "1 trap + 1 banner for maximum 11-second Ring-1 whale slots" },
   { id: "cross_3b", label: "3-Banner Symmetrical Cross", hint: "1 trap + 3 banners for clean 4-quadrant alignment after SvS" },
   { id: "trap4_standalone", label: "Standalone Trap 4 Hive (BT4)", hint: "Separate clean hive canvas for NFG's 4th Bear Trap" },
@@ -312,24 +303,20 @@ export function compareMembersForBear(aId, bId, sortOrder, { memberById, growthB
 }
 
 /**
- * Computes candidate 2x2 city positions around traps (preserving locked cities and avoiding all blockers).
- * Uses a greedy closest-first packing pass from each trap so cities tile densely around traps,
- * banners, and mines with true Euclidean center-to-center distance ordering.
+ * Generates non-overlapping 2x2 city slots around traps (preserving locked cities and avoiding all blockers).
  */
-export function packCitySlotsAroundTraps(rawConfig, { maxSlots = 120, keepUnlockedSlots = false } = {}) {
+export function packCitySlotsAroundTraps(rawConfig, { maxSlots = 130, keepUnlockedSlots = false } = {}) {
   const cfg = normalizeConfig(rawConfig);
   const lockedCities = cfg.cities.filter((c) => c.locked);
   if (keepUnlockedSlots && cfg.cities.length > 0) {
     return cfg.cities.map((c) => ({ ...c }));
   }
 
-  // Build base config without unlocked cities
   const baseCfg = { ...cfg, cities: lockedCities };
   const occ = buildOccupancyMap(baseCfg);
   const trapCenters = cfg.traps.map((t) => ({ id: t.id, ...centerOf(t.x, t.y, 3, 3) }));
   if (trapCenters.length === 0) return lockedCities;
 
-  // Score every valid 2x2 origin (x, y) by its distance to the nearest trap center
   const candidates = [];
   for (let y = 0; y <= cfg.height - 2; y++) {
     for (let x = 0; x <= cfg.width - 2; x++) {
@@ -344,7 +331,6 @@ export function packCitySlotsAroundTraps(rawConfig, { maxSlots = 120, keepUnlock
           nearestTrap = tc.id;
         }
       }
-      // Small deterministic tie-breaker favoring cleaner alignment with trap coordinates
       candidates.push({ x, y, minDist, nearestTrap });
     }
   }
@@ -370,13 +356,7 @@ export function packCitySlotsAroundTraps(rawConfig, { maxSlots = 120, keepUnlock
 }
 
 /**
- * Multi-trap, bridge-smart, multi-sort Auto-Fill engine:
- * 1. Preserves all manually locked cities (`c.locked === true`) in place.
- * 2. Generates (or reuses) non-overlapping 2x2 slots around traps/banners/mines.
- * 3. Seats Dual-Trap (Bridge) members into optimal shared corridor tiles between their 2 traps.
- * 4. Seats Single-Trap members into closest Euclidean tiles around their preferred trap.
- * 5. Optionally seats members without a trap preference into the nearest remaining trap slots.
- * 6. Seats OUTER preference members into outer-ring / HQ-adjacent slots so they never steal Ring 1-2.
+ * Multi-trap, halfway-line bridge-smart, 3-key multi-sort Auto-Fill engine.
  */
 export function autoFillBearMap({
   config: rawConfig,
@@ -413,7 +393,6 @@ export function autoFillBearMap({
     return { config: cfg, placedCount: 0, skippedCount: activeMembers.length };
   }
 
-  // Gather candidate slots (locked cities stay untouched!)
   const lockedIds = new Set(cfg.cities.filter((c) => c.locked && c.memberId).map((c) => c.memberId));
   const excluded = excludeMemberIds instanceof Set ? excludeMemberIds : new Set();
 
@@ -421,7 +400,6 @@ export function autoFillBearMap({
     .map((m) => m.id)
     .filter((id) => !lockedIds.has(id) && !excluded.has(id));
 
-  // Classify pool members into bridge / single-trap / unassigned / outer
   const bridgeMembers = [];
   const trapBuckets = new Map();
   cfg.traps.forEach((t) => trapBuckets.set(t.id, []));
@@ -443,7 +421,6 @@ export function autoFillBearMap({
     } else if (!p1 && includeUnassigned) {
       unassignedMembers.push(id);
     }
-    // Note: if p1 is a trap NOT on this map (e.g., BT4 when editing the BT1-BT3 main map), skip them on this map!
   }
 
   const cmpCtx = { memberById, growthById, labyrinthRanks, profileById };
@@ -462,7 +439,7 @@ export function autoFillBearMap({
     outerMembers.length;
 
   const allSlots = packCitySlotsAroundTraps(cfg, {
-    maxSlots: Math.max(totalNeeded + 12, 100),
+    maxSlots: Math.max(totalNeeded + 12, 125),
     keepUnlockedSlots,
   });
 
@@ -489,15 +466,14 @@ export function autoFillBearMap({
 
   let placedCount = 0;
 
-  // 1. Place top single-trap Ring-1 stars & Bridge members:
-  //    First seat Bridge members into optimal shared corridor slots between trapA and trapB
+  // 1. Bridge members first: strictly prefer the equidistant halfway line between their two traps, then closest
   for (const bm of bridgeMembers) {
     const tA = trapMap.get(bm.trapA);
     const tB = trapMap.get(bm.trapB);
     const slot = takeBestSlot((s) => {
       const dA = distBetween(s._center, tA);
       const dB = distBetween(s._center, tB);
-      return Math.max(dA, dB) + 0.35 * (dA + dB);
+      return Math.abs(dA - dB) * 4 + (dA + dB) / 2;
     });
     if (!slot) break;
     slot.memberId = bm.id;
@@ -505,7 +481,7 @@ export function autoFillBearMap({
     placedCount++;
   }
 
-  // 2. Round-robin across traps by rank so adjacent traps (like BT1 & BT3!) share inner borders fairly
+  // 2. Round-robin across traps by rank so neighboring traps share borders fairly
   const maxBucketLen = Math.max(0, ...[...trapBuckets.values()].map((l) => l.length));
   const trapIds = cfg.traps.map((t) => t.id);
   for (let rankIdx = 0; rankIdx < maxBucketLen; rankIdx++) {
@@ -522,7 +498,7 @@ export function autoFillBearMap({
     }
   }
 
-  // 3. Seat unassigned members into nearest available slot to any trap on this map
+  // 3. Unassigned members -> nearest open slot to any trap
   for (const mId of unassignedMembers) {
     let bestTrap = trapIds[0];
     const slot = takeBestSlot((s) => {
@@ -547,7 +523,7 @@ export function autoFillBearMap({
     placedCount++;
   }
 
-  // 4. Seat OUTER / HQ Tail members farthest from traps (or closest to HQ if HQ exists)
+  // 4. Outer / HQ Tail members -> farthest from traps (biased slightly toward HQ)
   const hqCenter = cfg.hqs.length > 0 ? centerOf(cfg.hqs[0].x, cfg.hqs[0].y, 3, 3) : null;
   for (const mId of outerMembers) {
     const slot = takeBestSlot((s) => {
@@ -556,7 +532,6 @@ export function autoFillBearMap({
         const d = distBetween(s._center, trapMap.get(tid));
         if (d < minTrapDist) minTrapDist = d;
       }
-      // Prefer outer slots (high trap distance); if HQ exists, bias slightly toward HQ
       const hqBonus = hqCenter ? distBetween(s._center, hqCenter) * 0.25 : 0;
       return -minTrapDist + hqBonus;
     });
@@ -566,7 +541,6 @@ export function autoFillBearMap({
     placedCount++;
   }
 
-  // Keep locked cities + all occupied unlocked cities (drop unused empty auto-generated slots unless keeping layout)
   const finalUnlocked = freeSlots
     .filter((s) => s.memberId || keepUnlockedSlots)
     .map(({ _center, _used, ...rest }) => rest);
@@ -586,7 +560,6 @@ export function cityMetrics(city, config) {
   if (!cfg.traps.length) return { trapId: "", trapColor: "#6FCBEA", dist: Infinity, ring: 4, marchSec: 25 };
   const c = centerOf(city.x, city.y, 2, 2);
 
-  // If the city is assigned to a specific single trap on this map, measure to that trap
   const preferred = cfg.traps.find((t) => t.id === city.zone);
   if (preferred) {
     const d = distBetween(c, centerOf(preferred.x, preferred.y, 3, 3));
@@ -599,7 +572,6 @@ export function cityMetrics(city, config) {
     };
   }
 
-  // Otherwise measure to nearest trap on this map
   let best = cfg.traps[0];
   let bestDist = Infinity;
   for (const t of cfg.traps) {
@@ -611,7 +583,7 @@ export function cityMetrics(city, config) {
   }
   return {
     trapId: city.zone && city.zone.includes("+") ? city.zone : best.id,
-    trapColor: city.zone && city.zone.includes("+") ? "#55C98E" : best.color || "#6FCBEA",
+    trapColor: city.zone && city.zone.includes("+") ? "#E2E8F0" : best.color || "#6FCBEA",
     dist: bestDist,
     ring: ringOfDistance(bestDist),
     marchSec: estMarchSeconds(bestDist),
@@ -619,16 +591,32 @@ export function cityMetrics(city, config) {
 }
 
 /**
- * Parses shorthand Bear rally scores like "2.4B", "850M", "120K", or "2400000000".
+ * Checks whether a city matches a trap filter pill ("ALL", "BT1", "BT2", "BT3", "BT4", "BRIDGE").
+ */
+export function cityMatchesTrapFilter(city, filterId, config) {
+  if (!filterId || filterId === "ALL") return true;
+  if (!city.memberId) return false;
+  const z = city.zone || "";
+  if (filterId === "BRIDGE") return z.includes("+");
+  if (z) return z.split("+").includes(filterId);
+  return cityMetrics(city, config).trapId === filterId;
+}
+
+/**
+ * Parses shorthand Bear rally scores like "2.4B", "8b-10b", "1,8b", "850M", "120K", or raw numbers.
  */
 export function parseBearScore(raw) {
   if (raw == null) return null;
-  const s = String(raw).trim().replace(/,/g, "");
-  if (!s) return null;
-  const m = s.match(/^(\d+(?:\.\d+)?)\s*([kmb])?$/i);
+  let s = String(raw).trim().toLowerCase();
+  if (!s || s === "—" || s === "-") return null;
+  // Support ranges like "8b-10b" -> use lower bound (consistent with NFG's map)
+  s = s.split(/\s*-\s*/)[0].trim();
+  // Handle European decimal comma like "1,8b"
+  s = /^\d+,\d{1,2}\s*[kmb]?$/.test(s) ? s.replace(",", ".") : s.replace(/,/g, "");
+  const m = s.match(/^(\d+(?:\.\d+)?)\s*([kmb])?$/);
   if (!m) return null;
   const num = parseFloat(m[1]);
-  if (!Number.isFinite(num)) return null;
+  if (!Number.isFinite(num) || num <= 0) return null;
   const unit = (m[2] || "").toUpperCase();
   if (unit === "B") return Math.round(num * 1e9);
   if (unit === "M") return Math.round(num * 1e6);
@@ -637,11 +625,9 @@ export function parseBearScore(raw) {
 }
 
 /**
- * Bulk-parses pasted Bear preferences & rally scores, e.g.:
- *   SleepyWhale, BT1, 2.4B
- *   POP~ | BT1 + BT3 | 1.85B
- *   NEMESIS  BT2  950M
- *   RED PANDA - BT3
+ * Bulk-parses pasted Bear preferences & rally scores, supporting BOTH:
+ *   - Explicit IDs: "SleepyWhale, BT1, 2.4B" / "POP~ | BT1 + BT3 | 1.85B"
+ *   - NFG Form time slots: "vikenti, 20:30, 8b-10b" / "Neevilwtired, 15:30+SIN, 3.1b" / "Cossack UKR, BOTH, 2.5b"
  */
 export function parseBearProfilePaste(text, members) {
   const active = (members || []).filter((m) => m.status !== "left");
@@ -654,24 +640,37 @@ export function parseBearProfilePaste(text, members) {
   const unmatched = [];
 
   for (const line of lines) {
-    // Extract trap tokens (BT1..BT4, Trap 1..4, Outer)
-    const trapMatches = [...line.matchAll(/\b(?:BT|TRAP\s*)([1-4])\b/gi)].map((m) => `BT${m[1]}`);
-    const uniqueTraps = [...new Set(trapMatches)];
+    const traps = [];
+    // Explicit BT1..BT4 / Trap 1..4
+    for (const m of line.matchAll(/\b(?:BT|TRAP\s*)([1-4])\b/gi)) {
+      traps.push(`BT${m[1]}`);
+    }
+    // NFG form time-slot tokens (15:30 -> BT1, 20:30 -> BT2, BOTH -> BT1 + BT2, SIN -> BT3)
+    if (/\b15:30\b/i.test(line)) traps.push("BT1");
+    if (/\b20:30\b/i.test(line)) traps.push("BT2");
+    if (/\bBOTH\b/i.test(line)) {
+      traps.push("BT1", "BT2");
+    }
+    if (/\bSIN\b/i.test(line)) traps.push("BT3");
+
+    const uniqueTraps = [...new Set(traps)];
     const isOuter = /\b(?:OUTER|TAIL|HQ|ALT)\b/i.test(line);
 
-    // Extract score token (e.g. 2.4B, 850M, 120K, or >= 5-digit number)
+    // Extract score token (supports ranges like 8b-10b, decimals like 1,8b / 2.4B, 850M, or >= 5-digit numbers)
     let rallyScore = null;
-    const scoreToken = line.match(/(?:^|[\s,|\-:/])(\d+(?:\.\d+)?\s*[kmb]|\d{1,3}(?:,\d{3})+|\d{5,})(?:$|[\s,|\-:/])/i);
+    const scoreToken = line.match(
+      /(?:^|[\s,|\-:/])(\d+(?:[.,]\d+)?\s*[kmb](?:\s*-\s*\d+(?:[.,]\d+)?\s*[kmb])?|\d{1,3}(?:,\d{3})+|\d{5,})(?:$|[\s,|\-:/])/i
+    );
     if (scoreToken) {
       rallyScore = parseBearScore(scoreToken[1]);
     }
 
-    // Strip trap tokens, score token, and separators to isolate the player's name
     let namePart = line;
     if (scoreToken) namePart = namePart.replace(scoreToken[0], " ");
     namePart = namePart
       .replace(/\b(?:BT|TRAP\s*)[1-4]\b/gi, " ")
-      .replace(/\b(?:OUTER|TAIL)\b/gi, " ")
+      .replace(/\b(?:15:30|20:30)(?:\s*UTC)?\b/gi, " ")
+      .replace(/\b(?:BOTH|SIN|OUTER|TAIL|UTC)\b/gi, " ")
       .replace(/[|,;+/]+/g, " ")
       .replace(/\s+-\s+/g, " ")
       .replace(/\s+/g, " ")
@@ -682,7 +681,6 @@ export function parseBearProfilePaste(text, members) {
       continue;
     }
 
-    // Exact match (case-insensitive name or alias), then fallback to matchesSearch
     const lower = namePart.toLowerCase();
     let hit = active.find(
       (m) =>

@@ -30,7 +30,9 @@ import {
   buildOccupancyMap,
   buildPresetConfig,
   canPlaceRect,
+  cityMatchesTrapFilter,
   compareMembersForBear,
+  formatGameXY,
   parseBearProfilePaste,
   parseBearScore,
   tileKey,
@@ -286,18 +288,26 @@ describe("bear map engine, NFG 4-trap presets & 3-key cascading multi-sort", () 
     expect(BEAR_SORT_KEYS.map((k) => k.key)).toEqual(["rally_score", "labyrinth", "power"]);
   });
 
-  it("builds NFG State 713 preset with BT1+BT2+BT3, SE HQ, 6 fixed mines, and collision enforcement", () => {
+  it("builds calibrated NFG State 713 30x24 preset with real coords, BT2/BT1/SIN1, Lake, Iron mine & collision enforcement", () => {
     const cfg = buildPresetConfig("nfg_713");
-    expect(cfg.traps.map((t) => t.id)).toEqual(["BT1", "BT2", "BT3"]);
+    expect(cfg.width).toBe(30);
+    expect(cfg.height).toBe(24);
+    expect(cfg.traps.map((t) => t.id)).toEqual(["BT2", "BT1", "BT3"]);
     expect(cfg.hqs).toHaveLength(1);
-    expect(cfg.mines).toHaveLength(6);
+    expect(cfg.mines).toHaveLength(1);
+    expect(cfg.banners).toHaveLength(22);
     expect(cfg.fixedLocked).toBe(true);
+    // Calibrated coordinates: Red Panda (9,5) = X:542 Y:431, SeSe (21,5) = X:554 Y:431
+    expect(formatGameXY(9, 5, cfg)).toBe("X:542 Y:431");
+    expect(formatGameXY(21, 5, cfg)).toBe("X:554 Y:431");
+
     const occ = buildOccupancyMap(cfg);
-    // Cannot place a 2x2 city directly on top of BT1 (18,25) or mine1 (23,32)
-    expect(canPlaceRect(cfg, 18, 25, 2, 2, { occ })).toBe(false);
-    expect(canPlaceRect(cfg, 23, 32, 2, 2, { occ })).toBe(false);
-    // Can place in open space next to BT1
-    expect(canPlaceRect(cfg, 18, 23, 2, 2, { occ })).toBe(true);
+    // Cannot place a 2x2 city directly on top of BT1 (19,8), Iron mine (9,16), or Lake (26,0)
+    expect(canPlaceRect(cfg, 19, 8, 2, 2, { occ })).toBe(false);
+    expect(canPlaceRect(cfg, 9, 16, 2, 2, { occ })).toBe(false);
+    expect(canPlaceRect(cfg, 26, 0, 2, 2, { occ })).toBe(false);
+    // Can place in open space north of BT1 (19,6)
+    expect(canPlaceRect(cfg, 19, 6, 2, 2, { occ })).toBe(true);
   });
 
   it("cascades multi-sort cleanly across rally_score -> labyrinth -> power", () => {
@@ -337,8 +347,8 @@ describe("bear map engine, NFG 4-trap presets & 3-key cascading multi-sort", () 
 
   it("auto-fills BT1/BT2/BT3 + Bridge + Outer while preserving locked pins, skipping BT4-only members, and avoiding collisions", () => {
     const base = buildPresetConfig("nfg_713");
-    // Lock a Ring-1 pin right north of BT1
-    base.cities = [{ id: "pin1", x: 18, y: 23, memberId: "mPin", locked: true, zone: "BT1" }];
+    // Lock a Ring-1 pin right north of BT1 (19,8 -> 19,6)
+    base.cities = [{ id: "pin1", x: 19, y: 6, memberId: "mPin", locked: true, zone: "BT1" }];
 
     const members = [
       { id: "mPin", name: "PinnedLead", status: "active" },
@@ -372,8 +382,11 @@ describe("bear map engine, NFG 4-trap presets & 3-key cascading multi-sort", () 
     // 5 non-locked eligible members placed (mBridge, mBT1, mBT2, mBT3, mOuter); mBT4 & mLeft excluded
     expect(placedCount).toBe(5);
     const pinned = filled.cities.find((c) => c.memberId === "mPin");
-    expect(pinned).toMatchObject({ x: 18, y: 23, locked: true });
+    expect(pinned).toMatchObject({ x: 19, y: 6, locked: true });
     expect(filled.cities.find((c) => c.memberId === "mBridge")?.zone).toBe("BT1+BT3");
+    expect(cityMatchesTrapFilter(filled.cities.find((c) => c.memberId === "mBridge"), "BRIDGE", filled)).toBe(true);
+    expect(cityMatchesTrapFilter(filled.cities.find((c) => c.memberId === "mBridge"), "BT1", filled)).toBe(true);
+    expect(cityMatchesTrapFilter(filled.cities.find((c) => c.memberId === "mBridge"), "BT2", filled)).toBe(false);
     expect(filled.cities.find((c) => c.memberId === "mOuter")?.zone).toBe("OUTER");
     expect(filled.cities.find((c) => c.memberId === "mBT4")).toBeUndefined();
     expect(filled.cities.find((c) => c.memberId === "mLeft")).toBeUndefined();
@@ -391,24 +404,28 @@ describe("bear map engine, NFG 4-trap presets & 3-key cascading multi-sort", () 
     }
   });
 
-  it("parses shorthand Bear scores and bulk trap preference paste lines", () => {
+  it("parses shorthand Bear scores (including ranges & commas) and NFG form time slots", () => {
     expect(parseBearScore("2.4B")).toBe(2_400_000_000);
+    expect(parseBearScore("8b-10b")).toBe(8_000_000_000);
+    expect(parseBearScore("1,8b")).toBe(1_800_000_000);
     expect(parseBearScore("850M")).toBe(850_000_000);
     expect(parseBearScore("120K")).toBe(120_000);
 
     const roster = [
-      { id: "m1", name: "SleepyWhale", aliases: ["whale"], status: "active" },
-      { id: "m2", name: "POP~", aliases: ["Pop"], status: "active" },
-      { id: "m3", name: "NEMESIS", aliases: [], status: "active" },
+      { id: "m1", name: "vikenti", aliases: [], status: "active" },
+      { id: "m2", name: "Neevilwtired", aliases: [], status: "active" },
+      { id: "m3", name: "Cossack UKR", aliases: [], status: "active" },
+      { id: "m4", name: "NEMESIS", aliases: [], status: "active" },
     ];
     const { matched, unmatched } = parseBearProfilePaste(
-      "SleepyWhale, BT1, 2.4B\nPop | BT1 + BT3 | 1.85B\nNEMESIS - BT2",
+      "vikenti, 20:30, 8b-10b\nNeevilwtired | 15:30+SIN | 3.1b\nCossack UKR, BOTH, 2.5b\nNEMESIS - BT1",
       roster
     );
     expect(unmatched).toHaveLength(0);
-    expect(matched).toHaveLength(3);
-    expect(matched[0]).toMatchObject({ memberId: "m1", primaryTrap: "BT1", secondaryTrap: "", rallyScore: 2_400_000_000 });
-    expect(matched[1]).toMatchObject({ memberId: "m2", primaryTrap: "BT1", secondaryTrap: "BT3", rallyScore: 1_850_000_000 });
-    expect(matched[2]).toMatchObject({ memberId: "m3", primaryTrap: "BT2", secondaryTrap: "", rallyScore: null });
+    expect(matched).toHaveLength(4);
+    expect(matched[0]).toMatchObject({ memberId: "m1", primaryTrap: "BT2", secondaryTrap: "", rallyScore: 8_000_000_000 });
+    expect(matched[1]).toMatchObject({ memberId: "m2", primaryTrap: "BT1", secondaryTrap: "BT3", rallyScore: 3_100_000_000 });
+    expect(matched[2]).toMatchObject({ memberId: "m3", primaryTrap: "BT1", secondaryTrap: "BT2", rallyScore: 2_500_000_000 });
+    expect(matched[3]).toMatchObject({ memberId: "m4", primaryTrap: "BT1", secondaryTrap: "", rallyScore: null });
   });
 });
