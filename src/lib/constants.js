@@ -15,7 +15,11 @@ export const CLASSES = [
   { key: "lancer", label: "Lancer" },
 ];
 export const EMPTY_CLASS = { troopTier: "", t12Skills: 0, fcTroopLevel: "" };
-export const CLASS_COLORS = { infantry: "#6FCBEA", marksman: "#E8A33D", lancer: "#B14EFF" };
+export const CLASS_COLORS = {
+  infantry: "var(--class-infantry)",
+  marksman: "var(--class-marksman)",
+  lancer: "var(--class-lancer)",
+};
 
 export const SKILL_LABELS = ["No skill", "1st skill", "2nd skill", "3rd skill"];
 export const SKILL_SUFFIX = ["", "I", "II", "III"];

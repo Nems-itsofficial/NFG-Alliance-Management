@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { Snowflake } from "lucide-react";
+import { Moon, Snowflake, Sun } from "lucide-react";
 import { supabase } from "./supabaseClient.js";
 import "./styles/theme.css";
 
-export default function Login() {
+export default function Login({ theme = "dark", onToggleTheme }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -19,7 +19,20 @@ export default function Login() {
   };
 
   return (
-    <div className="wsc" style={{ alignItems: "center", justifyContent: "center", padding: 20 }}>
+    <div className="wsc" style={{ alignItems: "center", justifyContent: "center", padding: 20, position: "relative" }}>
+      {onToggleTheme && (
+        <button
+          type="button"
+          className="wsc-btn wsc-btn-sm"
+          onClick={onToggleTheme}
+          style={{ position: "fixed", top: 18, right: 18, zIndex: 20 }}
+          aria-label={theme === "day" ? "Switch to Dark mode" : "Switch to Day mode"}
+          title={theme === "day" ? "Switch to Dark mode" : "Switch to Day mode"}
+        >
+          {theme === "day" ? <Moon size={14} /> : <Sun size={14} />}
+          <span>{theme === "day" ? "Dark" : "Day"}</span>
+        </button>
+      )}
       <form
         onSubmit={submit}
         className="wsc-card"
@@ -29,11 +42,13 @@ export default function Login() {
           padding: 30,
           borderColor: "var(--border-strong)",
           boxShadow: "var(--shadow-modal)",
+          position: "relative",
+          zIndex: 2,
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 24 }}>
           <div className="wsc-brand-mark">
-            <Snowflake size={17} color="#061A26" strokeWidth={2.5} />
+            <Snowflake size={17} color="#FFFFFF" strokeWidth={2.4} />
           </div>
           <div>
             <div className="wsc-brand-text" style={{ fontSize: 15 }}>Alliance Command</div>
@@ -65,9 +80,9 @@ export default function Login() {
         {error && (
           <div
             style={{
-              color: "#F48377",
-              background: "rgba(236, 104, 91, 0.1)",
-              border: "1px solid rgba(236, 104, 91, 0.3)",
+              color: "var(--danger)",
+              background: "color-mix(in srgb, var(--danger) 10%, transparent)",
+              border: "1px solid color-mix(in srgb, var(--danger) 30%, transparent)",
               borderRadius: 8,
               padding: "8px 10px",
               fontSize: 12.5,

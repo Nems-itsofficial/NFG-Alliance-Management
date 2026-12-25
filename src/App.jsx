@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { LogOut, Plus, RefreshCw, Search, Settings, Snowflake, Upload } from "lucide-react";
+import { LogOut, Moon, Plus, RefreshCw, Search, Settings, Snowflake, Sun, Upload } from "lucide-react";
 import { supabase } from "./supabaseClient.js";
 import Login from "./Login.jsx";
 import "./styles/theme.css";
@@ -100,8 +100,32 @@ export default function App() {
       return false;
     }
   });
+  const [theme, setTheme] = useState(() => {
+    try {
+      return document.documentElement.dataset.theme === "day" || window.localStorage.getItem("wsc_theme") === "day"
+        ? "day"
+        : "dark";
+    } catch {
+      return "dark";
+    }
+  });
   const [toasts, setToasts] = useState([]);
   const lastFetchedRef = useRef(0);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === "day" ? "dark" : "day"));
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      window.localStorage.setItem("wsc_theme", theme);
+    } catch {
+      // ignore storage failures
+    }
+    const meta = document.querySelector('meta[name="color-scheme"]');
+    if (meta) meta.setAttribute("content", theme === "day" ? "light" : "dark");
+  }, [theme]);
 
   const toggleSidebar = useCallback(() => {
     setSidebarCollapsed((prev) => {
@@ -1049,7 +1073,7 @@ export default function App() {
       </div>
     );
   }
-  if (!session) return <Login />;
+  if (!session) return <Login theme={theme} onToggleTheme={toggleTheme} />;
   if (loading) {
     return (
       <div className="wsc" style={{ alignItems: "center", justifyContent: "center" }}>
@@ -1106,6 +1130,15 @@ export default function App() {
                 </div>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <button
+                  className="wsc-btn wsc-btn-sm"
+                  onClick={toggleTheme}
+                  aria-label={theme === "day" ? "Switch to Dark mode" : "Switch to Day mode"}
+                  title={theme === "day" ? "Switch to Dark mode" : "Switch to Day mode"}
+                >
+                  {theme === "day" ? <Moon size={14} /> : <Sun size={14} />}
+                  <span className="wsc-theme-label">{theme === "day" ? "Dark" : "Day"}</span>
+                </button>
                 <button
                   className="wsc-btn wsc-btn-icon"
                   onClick={() => setShowQuickSearch(true)}

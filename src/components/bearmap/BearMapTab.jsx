@@ -110,7 +110,7 @@ function NewBearMapModal({ onClose, onCreate, bearMaps }) {
                   borderRadius: 9,
                   cursor: "pointer",
                   border: `1px solid ${active ? "var(--frost)" : "var(--border-soft)"}`,
-                  background: active ? "rgba(111, 203, 234, 0.14)" : "rgba(12, 23, 38, 0.72)",
+                  background: active ? "var(--accent-soft)" : "var(--surface-sub)",
                   color: "var(--white)",
                 }}
               >
@@ -302,7 +302,7 @@ function BearProfilesModal({ members, growth, bearProfiles, activeTraps = [], on
       {showPaste && (
         <div
           style={{
-            background: "rgba(10, 20, 34, 0.9)",
+            background: "var(--surface-sub)",
             border: "1px solid var(--border-strong)",
             borderRadius: 10,
             padding: 12,
@@ -1518,7 +1518,7 @@ function BearMapEditor({
                 top: 10,
                 left: 10,
                 zIndex: 5,
-                background: "rgba(10, 22, 36, 0.94)",
+                background: "var(--surface-overlay)",
                 border: "1px solid var(--frost)",
                 borderRadius: 8,
                 padding: "6px 10px",
@@ -1572,13 +1572,13 @@ function BearMapEditor({
                   </button>
                 </div>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 10 }}>
-                  <div style={{ background: "rgba(7,14,24,0.8)", border: "1px solid var(--border-soft)", borderRadius: 8, padding: "6px 9px" }}>
+                  <div style={{ background: "var(--surface-sub)", border: "1px solid var(--border-soft)", borderRadius: 8, padding: "6px 9px" }}>
                     <div style={{ fontSize: 10, color: "var(--steel-dim)", textTransform: "uppercase" }}>Hive Spot</div>
                     <div style={{ fontSize: 12.5, fontWeight: 700, fontFamily: "var(--font-mono)", color: "var(--white)", marginTop: 2 }}>
                       {formatGameXY(selectedCity.x, selectedCity.y, config)}
                     </div>
                   </div>
-                  <div style={{ background: "rgba(7,14,24,0.8)", border: "1px solid var(--border-soft)", borderRadius: 8, padding: "6px 9px" }}>
+                  <div style={{ background: "var(--surface-sub)", border: "1px solid var(--border-soft)", borderRadius: 8, padding: "6px 9px" }}>
                     <div style={{ fontSize: 10, color: "var(--steel-dim)", textTransform: "uppercase" }}>Rally / Lab / Pwr</div>
                     <div style={{ fontSize: 11.5, fontWeight: 700, fontFamily: "var(--font-mono)", color: "var(--frost-bright)", marginTop: 2 }}>
                       {bp?.rallyScore ? fmtPower(bp.rallyScore) : "—"} · {lab ? `#${lab}` : "—"} · {g?.power ? fmtPower(g.power) : "—"}
@@ -1623,7 +1623,7 @@ function BearMapEditor({
             style={{
               padding: "7px 12px",
               borderTop: "1px solid var(--border-soft)",
-              background: "rgba(8, 17, 29, 0.9)",
+              background: "var(--surface-sub)",
               fontSize: 11.5,
               color: "var(--steel-dim)",
               display: "flex",
@@ -1899,7 +1899,7 @@ function BearMapEditor({
                             justifyContent: "space-between",
                             padding: "6px 9px",
                             borderRadius: 8,
-                            background: "rgba(12, 23, 38, 0.8)",
+                            background: "var(--surface-sub)",
                             border: "1px solid var(--border-soft)",
                             fontSize: 12.5,
                           }}
@@ -2018,7 +2018,7 @@ function BearMapEditor({
                               padding: "6px 8px",
                               borderRadius: 8,
                               border: `1px solid ${isPicking ? "var(--frost)" : "var(--border-soft)"}`,
-                              background: isPicking ? "rgba(111, 203, 234, 0.16)" : "rgba(12, 23, 38, 0.72)",
+                              background: isPicking ? "var(--accent-soft)" : "var(--surface-sub)",
                               color: "var(--white)",
                               cursor: "pointer",
                               textAlign: "left",

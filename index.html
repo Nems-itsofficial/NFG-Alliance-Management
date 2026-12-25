@@ -3,14 +3,25 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="color-scheme" content="dark light" />
     <title>Alliance Command</title>
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem("wsc_theme");
+          document.documentElement.dataset.theme = t === "day" ? "day" : "dark";
+        } catch (e) {
+          document.documentElement.dataset.theme = "dark";
+        }
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
     <style>
       html, body, #root { height: 100%; margin: 0; }
-      body { background: #070E17; color: #EAF4FA; }
+      body { background: #111216; color: #F3F4F6; }
+      html[data-theme="day"] body { background: #F6F5F1; color: #151821; }
     </style>
   </head>
   <body>

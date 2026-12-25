@@ -218,7 +218,7 @@ function RankGroup({
           gap: 10,
           padding: "12px 16px",
           borderBottom: "1px solid var(--border-soft)",
-          background: "rgba(11, 22, 36, 0.55)",
+          background: "var(--surface-sub)",
         }}
       >
         <RankBadge rank={rank} />

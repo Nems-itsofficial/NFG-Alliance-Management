@@ -177,7 +177,7 @@ export function renderBearCanvas(
         ctx.stroke();
         if (ts >= 11) {
           ctx.fillStyle = col;
-          ctx.font = `700 ${Math.max(8, Math.min(12, Math.floor(ts * 0.46)))}px "JetBrains Mono", monospace`;
+          ctx.font = `700 ${Math.max(8, Math.min(12, Math.floor(ts * 0.46)))}px "Geist Mono", monospace`;
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           ctx.fillText(MINE_SHORT[m.kind] || "RSS", px + w / 2, py + h / 2);
@@ -200,7 +200,7 @@ export function renderBearCanvas(
       ctx.stroke();
       if (ts >= 13) {
         ctx.fillStyle = "#FFE985";
-        ctx.font = `800 ${Math.max(7, Math.min(11, Math.floor(ts * 0.48)))}px "Inter", sans-serif`;
+        ctx.font = `800 ${Math.max(7, Math.min(11, Math.floor(ts * 0.48)))}px "Plus Jakarta Sans", sans-serif`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText("B", px + ts / 2, py + ts / 2 + 0.5);
@@ -223,7 +223,7 @@ export function renderBearCanvas(
     ctx.stroke();
     if (ts >= 10) {
       ctx.fillStyle = "#F3E8FF";
-      ctx.font = `800 ${Math.max(9, Math.min(15, Math.floor(ts * 0.52)))}px "Inter", sans-serif`;
+      ctx.font = `800 ${Math.max(9, Math.min(15, Math.floor(ts * 0.52)))}px "Plus Jakarta Sans", sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(hq.label || "HQ", px + w / 2, py + h / 2);
@@ -258,13 +258,13 @@ export function renderBearCanvas(
 
     if (ts >= 9) {
       ctx.fillStyle = "#FFFFFF";
-      ctx.font = `800 ${Math.max(9, Math.min(16, Math.floor(ts * 0.56)))}px "Inter", sans-serif`;
+      ctx.font = `800 ${Math.max(9, Math.min(16, Math.floor(ts * 0.56)))}px "Plus Jakarta Sans", sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(trap.label || trap.id, px + w / 2, py + h / 2 - (trap.time && ts >= 15 ? ts * 0.22 : 0));
       if (trap.time && ts >= 15) {
         ctx.fillStyle = color;
-        ctx.font = `700 ${Math.max(7, Math.min(10, Math.floor(ts * 0.31)))}px "JetBrains Mono", monospace`;
+        ctx.font = `700 ${Math.max(7, Math.min(10, Math.floor(ts * 0.31)))}px "Geist Mono", monospace`;
         ctx.fillText(fitLabel(ctx, trap.time, w - 8), px + w / 2, py + h / 2 + ts * 0.32);
       }
     }
@@ -333,12 +333,12 @@ export function renderBearCanvas(
         ctx.textBaseline = "middle";
         const label = isLeft ? "VACANT" : isEmpty ? "Empty" : member.name;
         const nameFont = Math.max(8, Math.min(12, Math.floor(ts * 0.38)));
-        ctx.font = `${isLeft ? 800 : 600} ${nameFont}px "Inter", sans-serif`;
+        ctx.font = `${isLeft ? 800 : 600} ${nameFont}px "Plus Jakarta Sans", sans-serif`;
         ctx.fillStyle = isLeft ? "#FF9E94" : isEmpty ? "#657C94" : "#ECF5FA";
         ctx.fillText(fitLabel(ctx, label, w - 5), px + w / 2, py + h * (ts >= 20 ? 0.42 : 0.5));
 
         if (ts >= 20 && !isEmpty) {
-          ctx.font = `700 ${Math.max(7, Math.min(9.5, Math.floor(ts * 0.29)))}px "JetBrains Mono", monospace`;
+          ctx.font = `700 ${Math.max(7, Math.min(9.5, Math.floor(ts * 0.29)))}px "Geist Mono", monospace`;
           ctx.fillStyle = isLeft ? "#EC685B" : rStyle.tag;
           const sub = isLeft ? member.name : `R${metrics.ring} · ${metrics.marchSec}s`;
           ctx.fillText(fitLabel(ctx, sub, w - 5), px + w / 2, py + h * 0.74);

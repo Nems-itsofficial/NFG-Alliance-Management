@@ -75,19 +75,32 @@ export function LabyrinthTag({ id }) {
   );
 }
 
+const RANK_COLORS = {
+  R5: "var(--rank-r5)",
+  R4: "var(--rank-r4)",
+  R3: "var(--rank-r3)",
+  R2: "var(--rank-r2)",
+  R1: "var(--rank-r1)",
+};
+
 export function RankBadge({ rank }) {
-  const colors = { R5: "#F2C94C", R4: "#6FCBEA", R3: "#9BB0C4", R2: "#657C94", R1: "#4B6075" };
-  const c = colors[rank] || "#657C94";
+  const c = RANK_COLORS[rank] || "var(--rank-r2)";
   return (
-    <span className="wsc-badge" style={{ background: `${c}20`, color: c, border: `1px solid ${c}44` }}>
+    <span
+      className="wsc-badge"
+      style={{
+        background: `color-mix(in srgb, ${c} 14%, transparent)`,
+        color: c,
+        border: `1px solid color-mix(in srgb, ${c} 34%, transparent)`,
+      }}
+    >
       {rank}
     </span>
   );
 }
 
 export function RankBubble({ rank }) {
-  const colors = { R5: "#F2C94C", R4: "#6FCBEA", R3: "#9BB0C4", R2: "#657C94", R1: "#4B6075" };
-  const c = colors[rank] || "#657C94";
+  const c = RANK_COLORS[rank] || "var(--rank-r2)";
   const label = rank || "?";
   return (
     <span
@@ -100,8 +113,8 @@ export function RankBubble({ rank }) {
         height: 20,
         padding: "0 5px",
         borderRadius: 5,
-        background: `${c}20`,
-        border: `1px solid ${c}66`,
+        background: `color-mix(in srgb, ${c} 14%, transparent)`,
+        border: `1px solid color-mix(in srgb, ${c} 38%, transparent)`,
         color: c,
         fontSize: 10.5,
         fontWeight: 700,
@@ -222,7 +235,7 @@ export function EmptyState({ title, body }) {
 }
 
 export function ReadinessGauge({ score }) {
-  const color = score >= 70 ? "#55C98E" : score >= 40 ? "#F0AD4E" : "#EC685B";
+  const color = score >= 70 ? "var(--success)" : score >= 40 ? "var(--amber)" : "var(--danger)";
   const r = 60;
   const cx = 74;
   const cy = 74;
@@ -240,7 +253,7 @@ export function ReadinessGauge({ score }) {
       <path
         d={`M ${sx} ${sy} A ${r} ${r} 0 1 1 ${ex} ${ey}`}
         fill="none"
-        stroke="rgba(148,179,208,0.14)"
+        stroke="var(--border)"
         strokeWidth="10"
         strokeLinecap="round"
       />
@@ -251,17 +264,16 @@ export function ReadinessGauge({ score }) {
           stroke={color}
           strokeWidth="10"
           strokeLinecap="round"
-          style={{ filter: `drop-shadow(0 0 6px ${color}66)` }}
         />
       )}
       <text
         x="74"
         y="72"
         textAnchor="middle"
-        fontFamily="JetBrains Mono, Consolas, monospace"
+        fontFamily="var(--font-mono)"
         fontSize="28"
         fontWeight="700"
-        fill="#ECF5FA"
+        fill="var(--white)"
       >
         {score}%
       </text>
@@ -269,11 +281,11 @@ export function ReadinessGauge({ score }) {
         x="74"
         y="93"
         textAnchor="middle"
-        fontFamily="Inter, Arial, sans-serif"
+        fontFamily="var(--font-body)"
         fontSize="9.5"
         fontWeight="700"
         letterSpacing="0.09em"
-        fill="#657C94"
+        fill="var(--steel-dim)"
       >
         READINESS
       </text>

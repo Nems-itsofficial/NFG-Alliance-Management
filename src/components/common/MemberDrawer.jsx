@@ -144,7 +144,7 @@ export function MemberDrawer({
                   style={{
                     padding: "8px 10px",
                     borderRadius: 8,
-                    background: "rgba(11, 22, 36, 0.7)",
+                    background: "var(--surface-sub)",
                     border: "1px solid var(--border-soft)",
                   }}
                 >
@@ -197,7 +197,7 @@ export function MemberDrawer({
                     gap: 8,
                     padding: "7px 9px",
                     borderRadius: 8,
-                    background: "rgba(11, 22, 36, 0.65)",
+                    background: "var(--surface-sub)",
                     border: "1px solid var(--border-soft)",
                     fontSize: 12,
                   }}

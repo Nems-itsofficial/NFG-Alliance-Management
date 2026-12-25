@@ -69,7 +69,7 @@ export function Sidebar({ tab, setTab, allianceName, leaderName, leaverCount, co
     <div className={`wsc-side ${collapsed ? "collapsed" : ""}`}>
       <div className="wsc-brand">
         <div className="wsc-brand-mark" title={collapsed ? allianceName || "Alliance" : undefined}>
-          <Snowflake size={16} color="#061A26" strokeWidth={2.5} />
+          <Snowflake size={16} color="#FFFFFF" strokeWidth={2.4} />
         </div>
         <div className="wsc-brand-info" style={{ minWidth: 0 }}>
           <div className="wsc-brand-text" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>

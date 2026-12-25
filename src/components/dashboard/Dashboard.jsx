@@ -67,11 +67,11 @@ export function EndgameProgressChart({ members, growth }) {
       ) : (
         <ResponsiveContainer width="100%" height={200}>
           <BarChart data={chartData} margin={{ top: 6, right: 8, left: -18, bottom: 0 }}>
-            <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,179,208,0.12)" vertical={false} />
+            <CartesianGrid strokeDasharray="3 3" stroke="var(--border-soft)" vertical={false} />
             <XAxis
               dataKey="label"
-              tick={{ fill: "#9BB0C4", fontSize: 10.5 }}
-              axisLine={{ stroke: "rgba(148,179,208,0.18)" }}
+              tick={{ fill: "var(--steel)", fontSize: 10.5 }}
+              axisLine={{ stroke: "var(--border)" }}
               tickLine={false}
               interval={0}
               angle={-35}
@@ -79,21 +79,21 @@ export function EndgameProgressChart({ members, growth }) {
               height={50}
             />
             <YAxis
-              tick={{ fill: "#9BB0C4", fontSize: 11 }}
-              axisLine={{ stroke: "rgba(148,179,208,0.18)" }}
+              tick={{ fill: "var(--steel)", fontSize: 11 }}
+              axisLine={{ stroke: "var(--border)" }}
               tickLine={false}
               allowDecimals={false}
             />
             <Tooltip
-              cursor={{ fill: "rgba(111,203,234,0.06)" }}
+              cursor={{ fill: "var(--accent-subtle)" }}
               contentStyle={{
-                background: "#0F1D2F",
-                border: "1px solid rgba(111,203,234,0.34)",
+                background: "var(--panel-solid)",
+                border: "1px solid var(--border-strong)",
                 borderRadius: 10,
                 fontSize: 12.5,
-                boxShadow: "0 10px 28px rgba(0,0,0,0.45)",
+                boxShadow: "var(--shadow-card)",
               }}
-              labelStyle={{ color: "#ECF5FA", fontWeight: 700, marginBottom: 4 }}
+              labelStyle={{ color: "var(--white)", fontWeight: 700, marginBottom: 4 }}
             />
             <Bar dataKey="infantry" name="Infantry" fill={CLASS_COLORS.infantry} radius={[4, 4, 0, 0]} />
             <Bar dataKey="marksman" name="Marksman" fill={CLASS_COLORS.marksman} radius={[4, 4, 0, 0]} />
