@@ -78,18 +78,115 @@ export function formatGameXY(x, y, rawConfig) {
   return `X:${pt.x} Y:${pt.y}`;
 }
 
+export const LOCK_MODES = [
+  { id: "cities_only", label: "Cities Only", hint: "Locks HQ, traps, banners, mines, lakes & borders — only cities can move" },
+  { id: "fixed", label: "Fixed World", hint: "Locks mines, lakes & borders; HQ, traps, banners & cities can move" },
+  { id: "none", label: "Unlock All", hint: "Everything can be placed, moved, or erased" },
+];
+
+export function isTypeLocked(type, lockMode) {
+  if (type === "city") return false;
+  if (lockMode === "none") return false;
+  if (["mine", "terrain", "border"].includes(type)) return true;
+  if (lockMode === "cities_only" && ["hq", "trap", "banner"].includes(type)) return true;
+  return false;
+}
+
+export function buildTrapPrefOptions(traps = []) {
+  const out = [{ value: "", label: "No preference" }];
+  const seen = new Set();
+  for (const t of Array.isArray(traps) ? traps : []) {
+    if (!t?.id || seen.has(t.id)) continue;
+    seen.add(t.id);
+    const title = t.label || t.id;
+    out.push({ value: t.id, label: t.time ? `${title} (${t.time})` : title });
+  }
+  for (const opt of TRAP_PREF_OPTIONS) {
+    if (!opt.value || opt.value === "OUTER" || seen.has(opt.value)) continue;
+    seen.add(opt.value);
+    out.push(opt);
+  }
+  out.push({ value: "OUTER", label: "Outer / HQ Tail" });
+  return out;
+}
+
+function shiftTileKey(k, dx, dy) {
+  const { x, y } = parseTileKey(k);
+  return tileKey(x + dx, y + dy);
+}
+
+export function expandBearMapGrid(rawConfig, direction, delta = 4) {
+  const cfg = normalizeConfig(rawConfig);
+  const step = Math.max(0, Math.floor(Number(delta) || 0));
+  if (step <= 0) return cfg;
+
+  if (direction === "east") {
+    const actual = Math.min(step, 80 - cfg.width);
+    if (actual <= 0) return cfg;
+    return { ...cfg, width: cfg.width + actual };
+  }
+  if (direction === "south") {
+    const actual = Math.min(step, 80 - cfg.height);
+    if (actual <= 0) return cfg;
+    return { ...cfg, height: cfg.height + actual };
+  }
+  if (direction === "west") {
+    const actual = Math.min(step, 80 - cfg.width);
+    if (actual <= 0) return cfg;
+    return {
+      ...cfg,
+      width: cfg.width + actual,
+      originX: cfg.originX - actual,
+      templateOffsetX: cfg.templateOffsetX + actual,
+      cities: cfg.cities.map((c) => ({ ...c, x: c.x + actual })),
+      traps: cfg.traps.map((t) => ({ ...t, x: t.x + actual })),
+      hqs: cfg.hqs.map((h) => ({ ...h, x: h.x + actual })),
+      mines: cfg.mines.map((m) => ({ ...m, x: m.x + actual })),
+      banners: cfg.banners.map((k) => shiftTileKey(k, actual, 0)),
+      terrain: cfg.terrain.map((k) => shiftTileKey(k, actual, 0)),
+      borders: cfg.borders.map((k) => shiftTileKey(k, actual, 0)),
+    };
+  }
+  if (direction === "north") {
+    const actual = Math.min(step, 80 - cfg.height);
+    if (actual <= 0) return cfg;
+    return {
+      ...cfg,
+      height: cfg.height + actual,
+      originY: cfg.originY + actual,
+      templateOffsetY: cfg.templateOffsetY + actual,
+      cities: cfg.cities.map((c) => ({ ...c, y: c.y + actual })),
+      traps: cfg.traps.map((t) => ({ ...t, y: t.y + actual })),
+      hqs: cfg.hqs.map((h) => ({ ...h, y: h.y + actual })),
+      mines: cfg.mines.map((m) => ({ ...m, y: m.y + actual })),
+      banners: cfg.banners.map((k) => shiftTileKey(k, 0, actual)),
+      terrain: cfg.terrain.map((k) => shiftTileKey(k, 0, actual)),
+      borders: cfg.borders.map((k) => shiftTileKey(k, 0, actual)),
+    };
+  }
+  return cfg;
+}
+
 export function normalizeConfig(raw) {
   const cfg = raw && typeof raw === "object" ? raw : {};
   const validSortKeys = new Set(BEAR_SORT_KEYS.map((k) => k.key));
   const rawSort = Array.isArray(cfg.sortOrder) ? cfg.sortOrder.filter((k) => validSortKeys.has(k)) : [];
   const sortOrder = [...new Set([...rawSort, ...DEFAULT_SORT_ORDER])];
+  const lockMode = ["cities_only", "fixed", "none"].includes(cfg.lockMode)
+    ? cfg.lockMode
+    : cfg.fixedLocked === false
+      ? "none"
+      : "fixed";
   return {
     template: cfg.template || "",
     width: Math.max(20, Math.min(80, Number(cfg.width) || 30)),
     height: Math.max(20, Math.min(80, Number(cfg.height) || 24)),
     originX: Number.isFinite(Number(cfg.originX)) ? Number(cfg.originX) : 533,
     originY: Number.isFinite(Number(cfg.originY)) ? Number(cfg.originY) : 436,
-    fixedLocked: cfg.fixedLocked !== false,
+    templateOffsetX: Number.isFinite(Number(cfg.templateOffsetX)) ? Number(cfg.templateOffsetX) : 0,
+    templateOffsetY: Number.isFinite(Number(cfg.templateOffsetY)) ? Number(cfg.templateOffsetY) : 0,
+    lockMode,
+    fixedLocked: lockMode !== "none",
     mines: Array.isArray(cfg.mines) ? cfg.mines : [],
     terrain: Array.isArray(cfg.terrain) ? cfg.terrain : [],
     borders: Array.isArray(cfg.borders) ? cfg.borders : [],
@@ -187,6 +284,7 @@ export function buildPresetConfig(presetId) {
       height: 24,
       originX: 533,
       originY: 436,
+      lockMode: "none",
       fixedLocked: false,
       traps: [{ id: "BT1", label: "BT 1", alliance: "NFG", time: "", color: TRAP_COLORS[0], x: 13, y: 10 }],
       hqs: [],
@@ -228,6 +326,7 @@ export function buildPresetConfig(presetId) {
     height: 24,
     originX: 533,
     originY: 436,
+    lockMode: "cities_only",
     fixedLocked: true,
     traps,
     hqs,
@@ -308,15 +407,16 @@ function isNfg713Geometry(cfg) {
  */
 export function packCitySlotsAroundTraps(rawConfig, { maxSlots = 130, keepUnlockedSlots = false } = {}) {
   const cfg = normalizeConfig(rawConfig);
-  const lockedCities = cfg.cities.filter((c) => c.locked);
-  if (keepUnlockedSlots && cfg.cities.length > 0) {
-    return cfg.cities.map((c) => ({ ...c }));
-  }
+  const seedCities = keepUnlockedSlots
+    ? cfg.cities.map((c) => ({ ...c }))
+    : cfg.cities.filter((c) => c.locked).map((c) => ({ ...c }));
 
-  const baseCfg = { ...cfg, cities: lockedCities };
+  if (seedCities.length >= maxSlots) return seedCities;
+
+  const baseCfg = { ...cfg, cities: seedCities };
   const occ = buildOccupancyMap(baseCfg);
   const trapCenters = cfg.traps.map((t) => ({ id: t.id, ...centerOf(t.x, t.y, 3, 3) }));
-  if (trapCenters.length === 0) return lockedCities;
+  if (trapCenters.length === 0) return seedCities;
 
   const nearestTrapInfo = (x, y) => {
     const c = centerOf(x, y, 2, 2);
@@ -332,7 +432,7 @@ export function packCitySlotsAroundTraps(rawConfig, { maxSlots = 130, keepUnlock
     return { minDist, nearestTrap };
   };
 
-  const placed = [...lockedCities];
+  const placed = [...seedCities];
   const markCity = (x, y, id) => {
     for (let dy = 0; dy < 2; dy++) {
       for (let dx = 0; dx < 2; dx++) {
@@ -341,9 +441,10 @@ export function packCitySlotsAroundTraps(rawConfig, { maxSlots = 130, keepUnlock
     }
   };
 
-  // 1. NFG State 713 exact zero-gap 125-slot blueprint (handles existing saved 30x24 maps too!)
+  // 1. NFG State 713 exact zero-gap 125-slot blueprint (handles existing & expanded maps!)
   if (isNfg713Geometry(cfg)) {
     const blueprint = getNfg713Slots()
+      .map((s) => ({ x: s.x + cfg.templateOffsetX, y: s.y + cfg.templateOffsetY }))
       .map((s) => ({ ...s, ...nearestTrapInfo(s.x, s.y) }))
       .sort((a, b) => a.minDist - b.minDist || a.y - b.y || a.x - b.x);
     for (const cand of blueprint) {
@@ -666,12 +767,30 @@ export function parseBearScore(raw) {
  *   - Explicit IDs: "SleepyWhale, BT1, 2.4B" / "POP~ | BT1 + BT3 | 1.85B"
  *   - NFG Form time slots: "vikenti, 20:30, 8b-10b" / "Neevilwtired, 15:30+SIN, 3.1b" / "Cossack UKR, BOTH, 2.5b"
  */
-export function parseBearProfilePaste(text, members) {
+function escapeRegExp(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export function parseBearProfilePaste(text, members, trapsConfig = []) {
   const active = (members || []).filter((m) => m.status !== "left");
   const lines = String(text || "")
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
+
+  // Extract dynamic time/label matchers from the active map's traps
+  const dynamicMatchers = [];
+  for (const t of Array.isArray(trapsConfig) ? trapsConfig : []) {
+    if (!t?.id) continue;
+    const timeMatch = String(t.time || "").match(/\b\d{1,2}:\d{2}\b/);
+    if (timeMatch) {
+      dynamicMatchers.push({ trapId: t.id, re: new RegExp(`\\b${escapeRegExp(timeMatch[0])}(?:\\s*UTC)?\\b`, "gi") });
+    }
+    const lbl = String(t.label || "").trim();
+    if (lbl && lbl.length >= 2 && !/^(?:BT\s*[1-4]|SIN\s*1)$/i.test(lbl)) {
+      dynamicMatchers.push({ trapId: t.id, re: new RegExp(`\\b${escapeRegExp(lbl)}\\b`, "gi") });
+    }
+  }
 
   const matched = [];
   const unmatched = [];
@@ -687,6 +806,10 @@ export function parseBearProfilePaste(text, members) {
       traps.push("BT1", "BT2");
     }
     if (/\bSIN\b/i.test(line)) traps.push("BT3");
+    for (const dm of dynamicMatchers) {
+      dm.re.lastIndex = 0;
+      if (dm.re.test(line)) traps.push(dm.trapId);
+    }
 
     const uniqueTraps = [...new Set(traps)];
     const isOuter = /\b(?:OUTER|TAIL|HQ|ALT)\b/i.test(line);
@@ -704,7 +827,12 @@ export function parseBearProfilePaste(text, members) {
     namePart = namePart
       .replace(/\b(?:BT|TRAP\s*)[1-4]\b/gi, " ")
       .replace(/\b(?:15:30|20:30)(?:\s*UTC)?\b/gi, " ")
-      .replace(/\b(?:BOTH|SIN|OUTER|TAIL|UTC)\b/gi, " ")
+      .replace(/\b(?:BOTH|SIN|OUTER|TAIL|UTC)\b/gi, " ");
+    for (const dm of dynamicMatchers) {
+      dm.re.lastIndex = 0;
+      namePart = namePart.replace(dm.re, " ");
+    }
+    namePart = namePart
       .replace(/[|,;+/]+/g, " ")
       .replace(/\s+-\s+/g, " ")
       .replace(/\s+/g, " ")

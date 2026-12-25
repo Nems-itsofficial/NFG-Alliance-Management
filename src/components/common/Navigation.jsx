@@ -1,10 +1,10 @@
 import {
   CalendarDays,
+  ChevronLeft,
+  ChevronRight,
   ClipboardList,
   LayoutDashboard,
   Map as MapIcon,
-  PanelLeftClose,
-  PanelLeftOpen,
   Snowflake,
   TrendingUp,
   UserX,
@@ -87,13 +87,12 @@ export function Sidebar({ tab, setTab, allianceName, leaderName, leaverCount, co
       {onToggleCollapse && (
         <button
           type="button"
-          className="wsc-nav-btn wsc-side-toggle"
+          className="wsc-side-handle"
           onClick={onToggleCollapse}
           title={collapsed ? "Expand sidebar ([)" : "Collapse sidebar ([)"}
           aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
         >
-          {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
-          <span className="wsc-nav-label">Collapse</span>
+          {collapsed ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
         </button>
       )}
     </div>

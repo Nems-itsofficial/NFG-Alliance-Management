@@ -37,12 +37,29 @@ export function screenToGrid(sx, sy, viewport) {
   return { gx, gy };
 }
 
+export function clampViewport(viewport, config, canvasW, canvasH) {
+  const cfg = normalizeConfig(config);
+  const tileSize = Math.max(10, Math.min(56, viewport.tileSize));
+  const boardW = cfg.width * tileSize;
+  const boardH = cfg.height * tileSize;
+  const margin = Math.min(96, Math.round(Math.min(canvasW, canvasH) * 0.25));
+  const minOX = margin - boardW;
+  const maxOX = canvasW - margin;
+  const minOY = margin - boardH;
+  const maxOY = canvasH - margin;
+  return {
+    tileSize,
+    offsetX: Math.max(minOX, Math.min(maxOX, viewport.offsetX)),
+    offsetY: Math.max(minOY, Math.min(maxOY, viewport.offsetY)),
+  };
+}
+
 export function computeFitViewport(config, canvasW, canvasH) {
   const cfg = normalizeConfig(config);
-  const pad = 24;
+  const pad = 16;
   const availW = Math.max(120, canvasW - pad * 2);
   const availH = Math.max(120, canvasH - pad * 2);
-  const tileSize = Math.max(10, Math.min(40, Math.min(availW / cfg.width, availH / cfg.height)));
+  const tileSize = Math.max(10, Math.min(48, Math.min(availW / cfg.width, availH / cfg.height)));
   const gridW = cfg.width * tileSize;
   const gridH = cfg.height * tileSize;
   return {

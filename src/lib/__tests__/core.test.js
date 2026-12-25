@@ -29,19 +29,25 @@ import { formatCanyonDiscord, formatFoundryDiscord } from "../discordFormat.js";
 import {
   BEAR_PRESETS,
   BEAR_SORT_KEYS,
+  LOCK_MODES,
   autoFillBearMap,
   buildOccupancyMap,
   buildPresetConfig,
+  buildTrapPrefOptions,
   canPlaceRect,
   cityMatchesTrapFilter,
   compareMembersForBear,
+  expandBearMapGrid,
   formatGameXY,
   getNfg713Slots,
+  isTypeLocked,
+  normalizeConfig,
   packCitySlotsAroundTraps,
   parseBearProfilePaste,
   parseBearScore,
   tileKey,
 } from "../bearMap.js";
+import { clampViewport } from "../bearCanvas.js";
 
 describe("formatters", () => {
   it("formats powers cleanly across K/M/B ranges", () => {
@@ -466,5 +472,93 @@ describe("bear map engine, NFG 4-trap presets & 3-key cascading multi-sort", () 
     expect(matched[1]).toMatchObject({ memberId: "m2", primaryTrap: "BT1", secondaryTrap: "BT3", rallyScore: 3_100_000_000 });
     expect(matched[2]).toMatchObject({ memberId: "m3", primaryTrap: "BT1", secondaryTrap: "BT2", rallyScore: 2_500_000_000 });
     expect(matched[3]).toMatchObject({ memberId: "m4", primaryTrap: "BT1", secondaryTrap: "", rallyScore: null });
+  });
+
+  it("fixes keepUnlockedSlots bug: preserves pinned & unlocked slots while still packing and filling the full roster", () => {
+    const base = buildPresetConfig("nfg_713");
+    base.cities = [
+      { id: "cPin", x: 19, y: 6, memberId: "mPin", locked: true, zone: "BT1" },
+      { id: "cFree", x: 12, y: 7, memberId: "mOld", locked: false, zone: "" },
+    ];
+    const members = [
+      { id: "mPin", name: "PinnedLead", status: "active" },
+      { id: "m1", name: "Alpha", status: "active" },
+      { id: "m2", name: "Beta", status: "active" },
+      { id: "m3", name: "Gamma", status: "active" },
+      { id: "m4", name: "Delta", status: "active" },
+      { id: "m5", name: "Epsilon", status: "active" },
+    ];
+    const { config: filled, placedCount } = autoFillBearMap({
+      config: base,
+      members,
+      growth: [],
+      labyrinthRanks: {},
+      bearProfiles: [],
+      sortOrder: ["rally_score", "labyrinth", "power"],
+      includeUnassigned: true,
+      keepUnlockedSlots: true,
+    });
+    expect(placedCount).toBe(5);
+    expect(filled.cities.find((c) => c.id === "cPin")?.memberId).toBe("mPin");
+    expect(filled.cities.find((c) => c.id === "cPin")?.locked).toBe(true);
+    expect(filled.cities.find((c) => c.id === "cFree")).toMatchObject({ x: 12, y: 7 });
+    const seated = new Set(filled.cities.map((c) => c.memberId).filter(Boolean));
+    expect(seated.size).toBe(6);
+  });
+
+  it("expands grid N/S/E/W while keeping calibrated X:Y coordinates exact and enforcing 80x80 max", () => {
+    const base = buildPresetConfig("nfg_713");
+    const origXY = formatGameXY(9, 5, base); // X:542 Y:431
+
+    const west = expandBearMapGrid(base, "west", 4);
+    expect(west.width).toBe(34);
+    expect(west.templateOffsetX).toBe(4);
+    expect(formatGameXY(9 + 4, 5, west)).toBe(origXY);
+    expect(west.traps[0].x).toBe(base.traps[0].x + 4);
+
+    const north = expandBearMapGrid(west, "north", 4);
+    expect(north.height).toBe(28);
+    expect(north.templateOffsetY).toBe(4);
+    expect(formatGameXY(9 + 4, 5 + 4, north)).toBe(origXY);
+    expect(north.hqs[0].y).toBe(base.hqs[0].y + 4);
+
+    const east = expandBearMapGrid(north, "east", 4);
+    expect(east.width).toBe(38);
+    const south = expandBearMapGrid(east, "south", 4);
+    expect(south.height).toBe(32);
+
+    const capped = expandBearMapGrid({ ...base, width: 78 }, "east", 4);
+    expect(capped.width).toBe(80);
+  });
+
+  it("enforces 3-state lock modes, backward-compatible normalization, dynamic trap labels, and viewport clamping", () => {
+    expect(LOCK_MODES.map((m) => m.id)).toEqual(["cities_only", "fixed", "none"]);
+    expect(isTypeLocked("city", "cities_only")).toBe(false);
+    expect(isTypeLocked("trap", "cities_only")).toBe(true);
+    expect(isTypeLocked("hq", "cities_only")).toBe(true);
+    expect(isTypeLocked("banner", "cities_only")).toBe(true);
+    expect(isTypeLocked("mine", "cities_only")).toBe(true);
+    expect(isTypeLocked("trap", "fixed")).toBe(false);
+    expect(isTypeLocked("mine", "fixed")).toBe(true);
+    expect(isTypeLocked("mine", "none")).toBe(false);
+
+    expect(normalizeConfig({ fixedLocked: false }).lockMode).toBe("none");
+    expect(normalizeConfig({ fixedLocked: true }).lockMode).toBe("fixed");
+    expect(normalizeConfig({ lockMode: "cities_only" }).fixedLocked).toBe(true);
+
+    const customTraps = [
+      { id: "BT4", label: "NightTrap", time: "14:00 UTC" },
+      { id: "BT1", label: "BT 1", time: "15:30 UTC" },
+    ];
+    const opts = buildTrapPrefOptions(customTraps);
+    expect(opts.find((o) => o.value === "BT4")?.label).toBe("NightTrap (14:00 UTC)");
+
+    const { matched } = parseBearProfilePaste("Alpha, 14:00, 3.2b", [{ id: "m1", name: "Alpha", aliases: [], status: "active" }], customTraps);
+    expect(matched[0]).toMatchObject({ memberId: "m1", primaryTrap: "BT4", rallyScore: 3_200_000_000 });
+
+    const cfg = buildPresetConfig("nfg_713");
+    const clamped = clampViewport({ tileSize: 20, offsetX: -5000, offsetY: 5000 }, cfg, 800, 600);
+    expect(clamped.offsetX).toBeGreaterThan(-5000);
+    expect(clamped.offsetY).toBeLessThan(5000);
   });
 });

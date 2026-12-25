@@ -12,12 +12,14 @@ import {
   Lock,
   Map as MapIcon,
   Maximize2,
+  Minimize2,
   MousePointer,
   Mountain,
   Pickaxe,
   Plus,
   Redo2,
   Save,
+  Scan,
   Search,
   Shield,
   Sliders,
@@ -36,21 +38,24 @@ import {
   BEAR_PRESETS,
   BEAR_SORT_KEYS,
   FOOTPRINTS,
+  LOCK_MODES,
   MINE_KINDS,
   TRAP_COLORS,
-  TRAP_PREF_OPTIONS,
   autoFillBearMap,
   buildOccupancyMap,
   buildPresetConfig,
+  buildTrapPrefOptions,
   canPlaceRect,
   cityMetrics,
+  expandBearMapGrid,
   formatGameXY,
+  isTypeLocked,
   normalizeConfig,
   parseBearProfilePaste,
   parseBearScore,
   tileKey,
 } from "../../lib/bearMap.js";
-import { computeFitViewport, renderBearCanvas, screenToGrid } from "../../lib/bearCanvas.js";
+import { clampViewport, computeFitViewport, renderBearCanvas, screenToGrid } from "../../lib/bearCanvas.js";
 import { fmtDate, fmtPower, matchesSearch, todayStr, uid } from "../../lib/formatters.js";
 import { LabyrinthContext } from "../../context/AppContexts.jsx";
 import { EmptyState, Modal } from "../common/UI.jsx";
@@ -150,8 +155,16 @@ function NewBearMapModal({ onClose, onCreate, bearMaps }) {
   );
 }
 
-function BearProfilesModal({ members, growth, bearProfiles, onSaveBatch, onClose }) {
+function BearProfilesModal({ members, growth, bearProfiles, activeTraps = [], onSaveBatch, onClose }) {
   const labyrinthRanks = useContext(LabyrinthContext);
+  const trapPrefOptions = useMemo(() => buildTrapPrefOptions(activeTraps), [activeTraps]);
+  const trapLabelMap = useMemo(() => {
+    const map = {};
+    trapPrefOptions.forEach((o) => {
+      if (o.value) map[o.value] = o.label;
+    });
+    return map;
+  }, [trapPrefOptions]);
   const activeMembers = useMemo(
     () => (members || []).filter((m) => m.status !== "left").sort((a, b) => a.name.localeCompare(b.name)),
     [members]
@@ -195,7 +208,7 @@ function BearProfilesModal({ members, growth, bearProfiles, onSaveBatch, onClose
   };
 
   const applyPaste = () => {
-    const parsed = parseBearProfilePaste(pasteText, activeMembers);
+    const parsed = parseBearProfilePaste(pasteText, activeMembers, activeTraps);
     setPasteResult(parsed);
     if (parsed.matched.length > 0) {
       setDraft((prev) => {
@@ -270,13 +283,15 @@ function BearProfilesModal({ members, growth, bearProfiles, onSaveBatch, onClose
             </button>
           )}
         </div>
-        <select className="wsc-select" style={{ width: 145 }} value={filterTrap} onChange={(e) => setFilterTrap(e.target.value)}>
+        <select className="wsc-select" style={{ width: 175 }} value={filterTrap} onChange={(e) => setFilterTrap(e.target.value)}>
           <option value="all">All ({activeMembers.length})</option>
-          <option value="BT1">BT1</option>
-          <option value="BT2">BT2</option>
-          <option value="BT3">BT3</option>
-          <option value="BT4">BT4</option>
-          <option value="OUTER">Outer / HQ</option>
+          {trapPrefOptions
+            .filter((o) => o.value)
+            .map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
           <option value="none">No preference</option>
         </select>
         <button className={`wsc-btn wsc-btn-sm ${showPaste ? "wsc-btn-primary" : ""}`} onClick={() => setShowPaste((v) => !v)}>
@@ -365,7 +380,7 @@ function BearProfilesModal({ members, growth, bearProfiles, onSaveBatch, onClose
                       value={d.primaryTrap}
                       onChange={(e) => updateMember(m.id, { primaryTrap: e.target.value })}
                     >
-                      {TRAP_PREF_OPTIONS.map((o) => (
+                      {trapPrefOptions.map((o) => (
                         <option key={o.value} value={o.value}>
                           {o.label}
                         </option>
@@ -381,11 +396,11 @@ function BearProfilesModal({ members, growth, bearProfiles, onSaveBatch, onClose
                       onChange={(e) => updateMember(m.id, { secondaryTrap: e.target.value })}
                     >
                       <option value="">None</option>
-                      {["BT1", "BT2", "BT3", "BT4"]
-                        .filter((t) => t !== d.primaryTrap)
-                        .map((t) => (
-                          <option key={t} value={t}>
-                            {t}
+                      {trapPrefOptions
+                        .filter((o) => o.value && o.value !== "OUTER" && o.value !== d.primaryTrap)
+                        .map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {trapLabelMap[o.value] || o.value}
                           </option>
                         ))}
                     </select>
@@ -449,16 +464,22 @@ function BearMapEditor({
   const [trapFilter, setTrapFilter] = useState("ALL");
   const [selected, setSelected] = useState(null); // { type, id }
   const [placingMemberId, setPlacingMemberId] = useState("");
+  const [panelTab, setPanelTab] = useState("autofill"); // autofill | inspector
   const [poolSearch, setPoolSearch] = useState("");
   const [poolFilter, setPoolFilter] = useState("all");
   const [includeUnassigned, setIncludeUnassigned] = useState(true);
   const [keepUnlockedSlots, setKeepUnlockedSlots] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
 
+  const editorWrapRef = useRef(null);
   const canvasRef = useRef(null);
   const containerRef = useRef(null);
+  const hoverCoordsRef = useRef(null);
   const [canvasSize, setCanvasSize] = useState({ w: 0, h: 0 });
-  const [viewport, setViewport] = useState({ tileSize: 20, offsetX: 20, offsetY: 20 });
-  const [hoverCell, setHoverCell] = useState(null);
+  const canvasSizeRef = useRef({ w: 0, h: 0 });
+  const viewportRef = useRef({ tileSize: 20, offsetX: 20, offsetY: 20 });
+  const hoverCellRef = useRef(null);
+  const rafRef = useRef(null);
   const dragRef = useRef(null); // { mode: 'pan'|'move'|'paint', ... }
   const pointersRef = useRef(new Map()); // active touch/pointer positions for 2-finger pinch zoom
   const pinchRef = useRef(null); // { startDist, startTS, startOX, startOY, midX, midY }
@@ -466,6 +487,25 @@ function BearMapEditor({
   const memberById = useMemo(() => Object.fromEntries((members || []).map((m) => [m.id, m])), [members]);
   const growthById = useMemo(() => Object.fromEntries((growth || []).map((g) => [g.memberId, g])), [growth]);
   const profileById = useMemo(() => Object.fromEntries((bearProfiles || []).map((p) => [p.memberId, p])), [bearProfiles]);
+  const trapPrefOptions = useMemo(() => buildTrapPrefOptions(config.traps), [config.traps]);
+  const trapLabelById = useMemo(() => {
+    const out = {};
+    trapPrefOptions.forEach((o) => {
+      if (o.value) out[o.value] = o.label;
+    });
+    return out;
+  }, [trapPrefOptions]);
+
+  const formatMemberPref = useCallback(
+    (memberId) => {
+      const bp = memberId ? profileById[memberId] : null;
+      if (!bp?.primaryTrap) return "";
+      const p1 = trapLabelById[bp.primaryTrap] || bp.primaryTrap;
+      const p2 = bp.secondaryTrap ? trapLabelById[bp.secondaryTrap] || bp.secondaryTrap : "";
+      return p2 ? `${p1} + ${p2}` : p1;
+    },
+    [profileById, trapLabelById]
+  );
 
   // Cross-map seated awareness (so Trap 4 map knows who is already on Main Hive, and vice versa)
   const otherMapByMember = useMemo(() => {
@@ -518,22 +558,168 @@ function BearMapEditor({
 
   const configRef = useRef(config);
   configRef.current = config;
+  const occ = useMemo(() => buildOccupancyMap(config), [config]);
+  const occRef = useRef(occ);
+  occRef.current = occ;
+  const layersRef = useRef(layers);
+  layersRef.current = layers;
+  const memberByIdRef = useRef(memberById);
+  memberByIdRef.current = memberById;
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
+  const trapFilterRef = useRef(trapFilter);
+  trapFilterRef.current = trapFilter;
+  const isEditingRef = useRef(isEditing);
+  isEditingRef.current = isEditing;
+  const toolRef = useRef(tool);
+  toolRef.current = tool;
 
-  // ResizeObserver for crisp responsive canvas + accurate auto-fit on mount and View <-> Edit transitions
-  const lastFittedModeRef = useRef(null);
+  const drawNow = useCallback(() => {
+    rafRef.current = null;
+    const canvas = canvasRef.current;
+    const size = canvasSizeRef.current;
+    if (!canvas || size.w <= 0 || size.h <= 0) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const targetW = Math.round(size.w * dpr);
+    const targetH = Math.round(size.h * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const cfg = configRef.current;
+    const hover = hoverCellRef.current;
+    let ghost = null;
+    const curTool = toolRef.current;
+    if (isEditingRef.current && hover && ["city", "trap", "hq", "mine", "banner", "terrain", "border"].includes(curTool)) {
+      if (!isTypeLocked(curTool, cfg.lockMode)) {
+        const fp = FOOTPRINTS[curTool];
+        ghost = { w: fp.w, h: fp.h, valid: canPlaceRect(cfg, hover.gx, hover.gy, fp.w, fp.h, { occ: occRef.current }) };
+      }
+    }
+
+    renderBearCanvas(ctx, {
+      width: size.w,
+      height: size.h,
+      config: cfg,
+      viewport: viewportRef.current,
+      layers: layersRef.current,
+      memberById: memberByIdRef.current,
+      selected: selectedRef.current,
+      hoverCell: hover,
+      ghost,
+      trapFilter: trapFilterRef.current,
+    });
+  }, []);
+
+  const scheduleRender = useCallback(() => {
+    if (rafRef.current != null) return;
+    rafRef.current = requestAnimationFrame(drawNow);
+  }, [drawNow]);
+
+  useEffect(() => {
+    return () => {
+      if (rafRef.current != null) cancelAnimationFrame(rafRef.current);
+    };
+  }, []);
+
+  const updateHoverReadout = useCallback((cell) => {
+    const el = hoverCoordsRef.current;
+    if (!el) return;
+    el.textContent = cell ? formatGameXY(cell.gx, cell.gy, configRef.current) : "";
+  }, []);
+
+  const applyViewport = useCallback(
+    (next) => {
+      const size = canvasSizeRef.current;
+      viewportRef.current = size.w > 0 && size.h > 0 ? clampViewport(next, configRef.current, size.w, size.h) : next;
+      scheduleRender();
+    },
+    [scheduleRender]
+  );
+
+  // Warn before closing tab with unsaved Bear Map changes
+  useEffect(() => {
+    if (!dirty) return;
+    const onBeforeUnload = (e) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [dirty]);
+
+  // Fullscreen tracking
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(document.fullscreenElement === editorWrapRef.current);
+    };
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => document.removeEventListener("fullscreenchange", onFsChange);
+  }, []);
+
+  const toggleFullscreen = useCallback(async () => {
+    try {
+      if (document.fullscreenElement === editorWrapRef.current) {
+        await document.exitFullscreen();
+      } else if (editorWrapRef.current?.requestFullscreen) {
+        await editorWrapRef.current.requestFullscreen();
+      }
+    } catch {
+      notify("Fullscreen isn't available in this browser view.", "info");
+    }
+  }, [notify]);
+
+  // Keyboard shortcuts: Ctrl+Z / Ctrl+Y (Undo/Redo in Edit Mode) & F (Fullscreen)
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      const el = e.target;
+      const tag = el?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el?.isContentEditable) return;
+      if (e.key.toLowerCase() === "f" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        toggleFullscreen();
+        return;
+      }
+      if (!isEditingRef.current) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        redo();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [undo, redo, toggleFullscreen]);
+
+  // ResizeObserver for crisp responsive canvas + auto-fit on mount, View<->Edit, and Fullscreen transitions
+  const lastFittedKeyRef = useRef("");
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const updateSize = () => {
       const rect = el.getBoundingClientRect();
       const w = Math.max(280, Math.floor(rect.width));
-      const hRatio = isEditing ? 0.62 : 0.72;
-      const h = Math.max(380, Math.min(720, Math.floor(window.innerHeight * hRatio)));
+      const h = isFullscreen
+        ? Math.max(400, window.innerHeight - 108)
+        : isEditing
+          ? Math.max(420, Math.min(760, Math.floor(window.innerHeight * 0.65)))
+          : Math.max(460, window.innerHeight - 196);
+      canvasSizeRef.current = { w, h };
       setCanvasSize({ w, h });
-      if (lastFittedModeRef.current !== isEditing) {
-        setViewport(computeFitViewport(configRef.current, w, h));
-        lastFittedModeRef.current = isEditing;
+      const fitKey = `${isEditing ? "edit" : "view"}:${isFullscreen ? "fs" : "win"}`;
+      if (lastFittedKeyRef.current !== fitKey) {
+        viewportRef.current = computeFitViewport(configRef.current, w, h);
+        lastFittedKeyRef.current = fitKey;
+      } else {
+        viewportRef.current = clampViewport(viewportRef.current, configRef.current, w, h);
       }
+      scheduleRender();
     };
     const raf = requestAnimationFrame(updateSize);
     const ro = new ResizeObserver(updateSize);
@@ -542,22 +728,14 @@ function BearMapEditor({
       cancelAnimationFrame(raf);
       ro.disconnect();
     };
-  }, [isEditing]);
+  }, [isEditing, isFullscreen, scheduleRender]);
 
-  const occ = useMemo(() => buildOccupancyMap(config), [config]);
+  // Re-draw canvas whenever React-owned visual state changes (never triggered by pan/zoom/hover!)
+  useEffect(() => {
+    scheduleRender();
+  }, [canvasSize, config, layers, memberById, selected, trapFilter, isEditing, tool, scheduleRender]);
 
-  const ghost = useMemo(() => {
-    if (!isEditing || !hoverCell) return null;
-    if (["city", "trap", "hq", "mine", "banner", "terrain", "border"].includes(tool)) {
-      if (["mine", "terrain", "border"].includes(tool) && config.fixedLocked) return null;
-      const fp = FOOTPRINTS[tool];
-      const valid = canPlaceRect(config, hoverCell.gx, hoverCell.gy, fp.w, fp.h, { occ });
-      return { w: fp.w, h: fp.h, valid };
-    }
-    return null;
-  }, [isEditing, tool, hoverCell, config, occ]);
-
-  // Native non-passive wheel listener on the full map container: cursor-anchored zoom that NEVER scrolls or zooms Edge
+  // Native non-passive wheel listener: proportional exponential cursor-anchored zoom that NEVER scrolls Edge
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -568,58 +746,61 @@ function BearMapEditor({
       const rect = (canvas || container).getBoundingClientRect();
       const mx = e.clientX - rect.left;
       const my = e.clientY - rect.top;
-      const factor = e.deltaY < 0 ? 1.12 : 0.89;
-      setViewport((v) => {
-        const nextTS = Math.max(10, Math.min(54, v.tileSize * factor));
-        if (Math.abs(nextTS - v.tileSize) < 0.01) return v;
-        const ratio = nextTS / v.tileSize;
-        return {
-          tileSize: nextTS,
-          offsetX: mx - (mx - v.offsetX) * ratio,
-          offsetY: my - (my - v.offsetY) * ratio,
-        };
+      const rawDy = e.deltaMode === 1 ? e.deltaY * 32 : e.deltaMode === 2 ? e.deltaY * 300 : e.deltaY;
+      const dy = Math.max(-120, Math.min(120, rawDy));
+      const factor = Math.exp(-dy * 0.0018);
+      const v = viewportRef.current;
+      const nextTS = Math.max(10, Math.min(56, v.tileSize * factor));
+      if (Math.abs(nextTS - v.tileSize) < 0.005) return;
+      const ratio = nextTS / v.tileSize;
+      applyViewport({
+        tileSize: nextTS,
+        offsetX: mx - (mx - v.offsetX) * ratio,
+        offsetY: my - (my - v.offsetY) * ratio,
       });
     };
     container.addEventListener("wheel", handleWheel, { passive: false });
     return () => container.removeEventListener("wheel", handleWheel);
-  }, []);
-
-  // Single 60 FPS Canvas draw pass whenever state changes
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || canvasSize.w <= 0 || canvasSize.h <= 0) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    if (canvas.width !== canvasSize.w * dpr || canvas.height !== canvasSize.h * dpr) {
-      canvas.width = canvasSize.w * dpr;
-      canvas.height = canvasSize.h * dpr;
-    }
-    const ctx = canvas.getContext("2d");
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    renderBearCanvas(ctx, {
-      width: canvasSize.w,
-      height: canvasSize.h,
-      config,
-      viewport,
-      layers,
-      memberById,
-      selected,
-      hoverCell,
-      ghost,
-      trapFilter,
-    });
-  }, [canvasSize, config, viewport, layers, memberById, selected, hoverCell, ghost, trapFilter]);
+  }, [applyViewport]);
 
   const getPointerCoords = (e) => {
     const rect = canvasRef.current.getBoundingClientRect();
     return { sx: e.clientX - rect.left, sy: e.clientY - rect.top };
   };
 
+  const setLockMode = (nextMode) => {
+    commitConfig((prev) => ({ ...prev, lockMode: nextMode, fixedLocked: nextMode !== "none" }));
+    if (isTypeLocked(tool, nextMode)) {
+      setTool("select");
+    }
+  };
+
+  const expandGrid = (dir) => {
+    const next = expandBearMapGrid(config, dir, 4);
+    if (next === config) {
+      notify("Map has reached the maximum 80×80 grid size.", "info");
+      return;
+    }
+    commitConfig(next);
+    const size = canvasSizeRef.current;
+    if (size.w > 0 && size.h > 0) {
+      viewportRef.current = computeFitViewport(next, size.w, size.h);
+      scheduleRender();
+    }
+    notify(`Expanded grid ${dir} (+4 tiles) to ${next.width}×${next.height}. Coordinates stayed calibrated.`, "ok");
+  };
+
   const eraseAt = useCallback(
     (gx, gy) => {
       const hit = occ.get(tileKey(gx, gy));
       if (!hit) return;
-      if (["mine", "terrain", "border"].includes(hit.type) && config.fixedLocked) {
-        notify("Fixed World layer is locked — unlock it first to erase mines or terrain.", "info");
+      if (isTypeLocked(hit.type, config.lockMode)) {
+        notify(
+          config.lockMode === "cities_only"
+            ? "Cities Only lock is active — switch lock mode to edit traps, HQ, banners, or terrain."
+            : "Fixed World is locked — choose Unlock All to erase mines or terrain.",
+          "info"
+        );
         return;
       }
       commitConfig((prev) => {
@@ -634,7 +815,7 @@ function BearMapEditor({
       });
       if (selected?.id === hit.id) setSelected(null);
     },
-    [occ, config.fixedLocked, commitConfig, selected, notify]
+    [occ, config.lockMode, commitConfig, selected, notify]
   );
 
   const placeAt = useCallback(
@@ -643,8 +824,13 @@ function BearMapEditor({
         eraseAt(gx, gy);
         return;
       }
-      if (["mine", "terrain", "border"].includes(tool) && config.fixedLocked) {
-        notify("Unlock the Fixed World layer first to edit mines or terrain.", "info");
+      if (isTypeLocked(tool, config.lockMode)) {
+        notify(
+          config.lockMode === "cities_only"
+            ? "Cities Only lock is active — switch lock mode to place traps, HQ, banners, or terrain."
+            : "Fixed World is locked — choose Unlock All to place mines or terrain.",
+          "info"
+        );
         return;
       }
       const fp = FOOTPRINTS[tool];
@@ -664,6 +850,7 @@ function BearMapEditor({
         const id = uid();
         commitConfig((prev) => ({ ...prev, hqs: [...prev.hqs, { id, label: "HQ", x: gx, y: gy }] }));
         setSelected({ type: "hq", id });
+        setPanelTab("inspector");
       } else if (tool === "trap") {
         const nextNum = config.traps.length + 1;
         const usedIds = new Set(config.traps.map((t) => t.id));
@@ -678,24 +865,32 @@ function BearMapEditor({
         const newTrap = { id: label, label, alliance: "NFG", time: "", color, x: gx, y: gy };
         commitConfig((prev) => ({ ...prev, traps: [...prev.traps, newTrap] }));
         setSelected({ type: "trap", id: label });
+        setPanelTab("inspector");
       } else if (tool === "city") {
         const id = uid();
         const mId = placingMemberId || "";
+        const autoPin = Boolean(mId);
         commitConfig((prev) => ({
           ...prev,
-          cities: [...prev.cities, { id, x: gx, y: gy, memberId: mId, locked: false, zone: "" }],
+          cities: [...prev.cities, { id, x: gx, y: gy, memberId: mId, locked: autoPin, zone: "" }],
         }));
         setSelected({ type: "city", id });
-        if (mId) setPlacingMemberId("");
+        if (mId) {
+          notify(`Seated & pinned ${memberById[mId]?.name || "member"} (Auto-Fill will route around them).`, "ok");
+          setPlacingMemberId("");
+        } else {
+          setPanelTab("inspector");
+        }
       }
     },
-    [tool, config, occ, mineKind, placingMemberId, commitConfig, eraseAt, notify]
+    [tool, config, occ, mineKind, placingMemberId, memberById, commitConfig, eraseAt, notify]
   );
 
   const onPointerDown = (e) => {
     e.currentTarget.setPointerCapture(e.pointerId);
     const { sx, sy } = getPointerCoords(e);
     pointersRef.current.set(e.pointerId, { sx, sy });
+    const v = viewportRef.current;
 
     // 2-finger pinch-to-zoom on touch screens
     if (pointersRef.current.size === 2) {
@@ -703,16 +898,16 @@ function BearMapEditor({
       const [p1, p2] = [...pointersRef.current.values()];
       pinchRef.current = {
         startDist: Math.max(10, Math.hypot(p2.sx - p1.sx, p2.sy - p1.sy)),
-        startTS: viewport.tileSize,
-        startOX: viewport.offsetX,
-        startOY: viewport.offsetY,
+        startTS: v.tileSize,
+        startOX: v.offsetX,
+        startOY: v.offsetY,
         midX: (p1.sx + p2.sx) / 2,
         midY: (p1.sy + p2.sy) / 2,
       };
       return;
     }
 
-    const { gx, gy } = screenToGrid(sx, sy, viewport);
+    const { gx, gy } = screenToGrid(sx, sy, v);
 
     // View Mode: pan freely + tap/click any city to inspect (zero accidental drags or edits)
     if (!isEditing) {
@@ -721,8 +916,8 @@ function BearMapEditor({
         mode: "pan",
         startX: sx,
         startY: sy,
-        origOX: viewport.offsetX,
-        origOY: viewport.offsetY,
+        origOX: v.offsetX,
+        origOY: v.offsetY,
         tapHit: hit && hit.type === "city" ? hit : null,
         moved: false,
       };
@@ -730,7 +925,7 @@ function BearMapEditor({
     }
 
     if (e.button === 1 || e.shiftKey) {
-      dragRef.current = { mode: "pan", startX: sx, startY: sy, origOX: viewport.offsetX, origOY: viewport.offsetY };
+      dragRef.current = { mode: "pan", startX: sx, startY: sy, origOX: v.offsetX, origOY: v.offsetY };
       return;
     }
 
@@ -741,16 +936,22 @@ function BearMapEditor({
           commitConfig((prev) => ({
             ...prev,
             cities: prev.cities.map((c) => {
-              if (c.id === hit.id) return { ...c, memberId: placingMemberId };
-              if (c.memberId === placingMemberId) return { ...c, memberId: "" };
+              if (c.id === hit.id) return { ...c, memberId: placingMemberId, locked: true };
+              if (c.memberId === placingMemberId) return { ...c, memberId: "", locked: false };
               return c;
             }),
           }));
           setSelected({ type: "city", id: hit.id });
+          notify(`Seated & pinned ${memberById[placingMemberId]?.name || "member"}.`, "ok");
           setPlacingMemberId("");
           return;
         }
         setSelected({ type: hit.type, id: hit.id });
+        setPanelTab("inspector");
+        if (isTypeLocked(hit.type, config.lockMode)) {
+          // Selectable for inspection/labels, but locked against dragging
+          return;
+        }
         dragRef.current = {
           mode: "move",
           hit,
@@ -760,7 +961,7 @@ function BearMapEditor({
         };
       } else {
         setSelected(null);
-        dragRef.current = { mode: "pan", startX: sx, startY: sy, origOX: viewport.offsetX, origOY: viewport.offsetY };
+        dragRef.current = { mode: "pan", startX: sx, startY: sy, origOX: v.offsetX, origOY: v.offsetY };
       }
       return;
     }
@@ -784,11 +985,11 @@ function BearMapEditor({
       const [p1, p2] = [...pointersRef.current.values()];
       const curDist = Math.max(10, Math.hypot(p2.sx - p1.sx, p2.sy - p1.sy));
       const p = pinchRef.current;
-      const nextTS = Math.max(10, Math.min(54, p.startTS * (curDist / p.startDist)));
+      const nextTS = Math.max(10, Math.min(56, p.startTS * (curDist / p.startDist)));
       const ratio = nextTS / p.startTS;
       const curMidX = (p1.sx + p2.sx) / 2;
       const curMidY = (p1.sy + p2.sy) / 2;
-      setViewport({
+      applyViewport({
         tileSize: nextTS,
         offsetX: curMidX - (p.midX - p.startOX) * ratio,
         offsetY: curMidY - (p.midY - p.startOY) * ratio,
@@ -796,15 +997,26 @@ function BearMapEditor({
       return;
     }
 
-    const { gx, gy } = screenToGrid(sx, sy, viewport);
-    setHoverCell(gx >= 0 && gy >= 0 && gx < config.width && gy < config.height ? { gx, gy } : null);
+    const { gx, gy } = screenToGrid(sx, sy, viewportRef.current);
+    const cfg = configRef.current;
+    const nextHover = gx >= 0 && gy >= 0 && gx < cfg.width && gy < cfg.height ? { gx, gy } : null;
+    const prevHover = hoverCellRef.current;
+    if (prevHover?.gx !== nextHover?.gx || prevHover?.gy !== nextHover?.gy) {
+      hoverCellRef.current = nextHover;
+      updateHoverReadout(nextHover);
+      if (isEditingRef.current) scheduleRender();
+    }
 
     const d = dragRef.current;
     if (!d) return;
 
     if (d.mode === "pan") {
       if (Math.hypot(sx - d.startX, sy - d.startY) > 6) d.moved = true;
-      setViewport((v) => ({ ...v, offsetX: d.origOX + (sx - d.startX), offsetY: d.origOY + (sy - d.startY) }));
+      applyViewport({
+        tileSize: viewportRef.current.tileSize,
+        offsetX: d.origOX + (sx - d.startX),
+        offsetY: d.origOY + (sy - d.startY),
+      });
     } else if (d.mode === "paint") {
       const k = tileKey(gx, gy);
       if (k !== d.lastKey) {
@@ -833,7 +1045,7 @@ function BearMapEditor({
     if (d.mode !== "move" || !d.moved) return;
 
     const { sx, sy } = getPointerCoords(e);
-    const { gx, gy } = screenToGrid(sx, sy, viewport);
+    const { gx, gy } = screenToGrid(sx, sy, viewportRef.current);
     const hit = d.hit;
 
     if (hit.type === "city") {
@@ -880,30 +1092,36 @@ function BearMapEditor({
   };
 
   const zoomBy = (factor) => {
-    setViewport((v) => {
-      const nextTS = Math.max(10, Math.min(54, v.tileSize * factor));
-      if (Math.abs(nextTS - v.tileSize) < 0.01) return v;
-      const ratio = nextTS / v.tileSize;
-      const cx = canvasSize.w / 2;
-      const cy = canvasSize.h / 2;
-      return {
-        tileSize: nextTS,
-        offsetX: cx - (cx - v.offsetX) * ratio,
-        offsetY: cy - (cy - v.offsetY) * ratio,
-      };
+    const v = viewportRef.current;
+    const nextTS = Math.max(10, Math.min(56, v.tileSize * factor));
+    if (Math.abs(nextTS - v.tileSize) < 0.01) return;
+    const ratio = nextTS / v.tileSize;
+    const cx = canvasSizeRef.current.w / 2;
+    const cy = canvasSizeRef.current.h / 2;
+    applyViewport({
+      tileSize: nextTS,
+      offsetX: cx - (cx - v.offsetX) * ratio,
+      offsetY: cy - (cy - v.offsetY) * ratio,
     });
+  };
+
+  const fitView = () => {
+    const size = canvasSizeRef.current;
+    if (size.w <= 0 || size.h <= 0) return;
+    viewportRef.current = computeFitViewport(configRef.current, size.w, size.h);
+    scheduleRender();
   };
 
   const centerOnCity = (city) => {
     if (!city) return;
     setSelected({ type: "city", id: city.id });
-    setViewport((v) => {
-      const nextTS = Math.max(v.tileSize, 26);
-      return {
-        tileSize: nextTS,
-        offsetX: Math.round(canvasSize.w / 2 - (city.x + 1) * nextTS),
-        offsetY: Math.round(canvasSize.h / 2 - (city.y + 1) * nextTS),
-      };
+    if (isEditing) setPanelTab("inspector");
+    const size = canvasSizeRef.current;
+    const nextTS = Math.max(viewportRef.current.tileSize, 26);
+    applyViewport({
+      tileSize: nextTS,
+      offsetX: Math.round(size.w / 2 - (city.x + 1) * nextTS),
+      offsetY: Math.round(size.h / 2 - (city.y + 1) * nextTS),
     });
   };
 
@@ -976,44 +1194,85 @@ function BearMapEditor({
 
   const selectedCity = selected?.type === "city" ? config.cities.find((c) => c.id === selected.id) : null;
   const selectedTrap = selected?.type === "trap" ? config.traps.find((t) => t.id === selected.id) : null;
+  const selectedHq = selected?.type === "hq" ? config.hqs.find((h) => h.id === selected.id) : null;
+
+  const handleBack = () => {
+    if (dirty && !window.confirm("You have unsaved changes to this Bear Map. Leave without saving?")) return;
+    onBack();
+  };
+
+  const handleDeleteCurrentMap = () => {
+    if (window.confirm(`Delete Bear Map "${mapRecord.name}"? Your Roster and Trap Preferences stay safe.`)) {
+      onDelete(mapRecord.id);
+    }
+  };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-      {/* Top Header: clean in View Mode, editing actions in Edit Mode */}
-      <div
-        className="wsc-card"
-        style={{
-          padding: "11px 16px",
-          display: "flex",
-          flexWrap: "wrap",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 10,
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-          <button className="wsc-btn wsc-btn-sm" onClick={onBack}>
+    <div
+      ref={editorWrapRef}
+      className={isFullscreen ? "wsc-bear-fullscreen" : undefined}
+      style={{ display: "flex", flexDirection: "column", gap: 10 }}
+    >
+      {/* Compact single-row HUD in View Mode; full action header in Edit Mode */}
+      {!isEditing ? (
+        <div className="wsc-card wsc-bear-view-hud">
+          <button className="wsc-btn wsc-btn-sm" onClick={handleBack}>
             ← Maps
           </button>
-          <div>
-            <div style={{ fontWeight: 700, fontSize: 15, display: "flex", alignItems: "center", gap: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginRight: 6, minWidth: 0 }}>
+            <span style={{ fontWeight: 700, fontSize: 14, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
               {mapRecord.name}
-              {!isEditing && (
-                <span style={{ fontSize: 11, color: "var(--frost)", fontWeight: 600 }}>· View</span>
-              )}
-              {isEditing && dirty && (
-                <span style={{ fontSize: 11, color: "var(--amber)", fontWeight: 600 }}>● Unsaved</span>
-              )}
-            </div>
-            <div style={{ fontSize: 11.5, color: "var(--steel-dim)" }}>
-              {config.traps.length} trap{config.traps.length !== 1 ? "s" : ""} · {seatedIds.size} seated
-              {unplacedMembers.length > 0 ? ` · ${unplacedMembers.length} unplaced` : ""}
-              {vacantCount > 0 && <span style={{ color: "var(--danger)", marginLeft: 8 }}>· {vacantCount} VACANT (left)</span>}
-            </div>
+            </span>
+            <span style={{ fontSize: 11, color: "var(--steel-dim)", whiteSpace: "nowrap", fontFamily: "var(--font-mono)" }}>
+              {seatedIds.size} seated{vacantCount > 0 ? <span style={{ color: "var(--danger)" }}> · {vacantCount} left</span> : ""}
+            </span>
+            {dirty && <span style={{ fontSize: 11, color: "var(--amber)", fontWeight: 700, whiteSpace: "nowrap" }}>● Unsaved</span>}
           </div>
-        </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-          {!isEditing ? (
+
+          <div style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
+            <button className={`wsc-chip ${trapFilter === "ALL" ? "active" : ""}`} onClick={() => setTrapFilter("ALL")}>
+              ALL
+            </button>
+            {config.traps.map((t) => (
+              <button
+                key={t.id}
+                className={`wsc-chip ${trapFilter === t.id ? "active" : ""}`}
+                style={trapFilter === t.id ? { borderColor: t.color, color: t.color } : undefined}
+                onClick={() => setTrapFilter(t.id)}
+              >
+                {t.label}
+                {t.time ? ` · ${t.time}` : ""}
+              </button>
+            ))}
+            {config.traps.length >= 2 && (
+              <button className={`wsc-chip ${trapFilter === "BRIDGE" ? "active" : ""}`} onClick={() => setTrapFilter("BRIDGE")}>
+                Bridge
+              </button>
+            )}
+          </div>
+
+          <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <select
+              className="wsc-select"
+              style={{ width: 175, padding: "5px 8px", fontSize: 12 }}
+              value={selectedCity?.id || ""}
+              onChange={(e) => {
+                const c = config.cities.find((x) => x.id === e.target.value);
+                if (c) centerOnCity(c);
+              }}
+            >
+              <option value="">Jump to player… ({seatedCitiesSorted.length})</option>
+              {seatedCitiesSorted.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {memberById[c.memberId]?.name} ({formatGameXY(c.x, c.y, config)})
+                </option>
+              ))}
+            </select>
+            {dirty && (
+              <button className="wsc-btn wsc-btn-sm wsc-btn-primary" onClick={handleSave} disabled={saving}>
+                <Save size={13} /> {saving ? "Saving…" : "Save"}
+              </button>
+            )}
             <button
               className="wsc-btn wsc-btn-sm wsc-btn-primary"
               onClick={() => {
@@ -1023,15 +1282,56 @@ function BearMapEditor({
             >
               <Edit3 size={13} /> Edit Map
             </button>
-          ) : (
-            <>
+            <button
+              type="button"
+              className="wsc-btn wsc-btn-sm wsc-btn-icon"
+              onClick={toggleFullscreen}
+              title={isFullscreen ? "Exit fullscreen (F)" : "Fullscreen map (F)"}
+              aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen map"}
+            >
+              {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* Edit Mode Top Header (Delete Map relocated here) */}
+          <div
+            className="wsc-card"
+            style={{
+              padding: "10px 14px",
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 10,
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              <button className="wsc-btn wsc-btn-sm" onClick={handleBack}>
+                ← Maps
+              </button>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 15, display: "flex", alignItems: "center", gap: 8 }}>
+                  {mapRecord.name}
+                  <span style={{ fontSize: 11, color: "var(--frost)", fontWeight: 600 }}>· Editing</span>
+                  {dirty && <span style={{ fontSize: 11, color: "var(--amber)", fontWeight: 600 }}>● Unsaved</span>}
+                </div>
+                <div style={{ fontSize: 11.5, color: "var(--steel-dim)" }}>
+                  {config.width}×{config.height} grid · {config.traps.length} trap{config.traps.length !== 1 ? "s" : ""} · {seatedIds.size} seated
+                  {unplacedMembers.length > 0 ? ` · ${unplacedMembers.length} unplaced` : ""}
+                  {vacantCount > 0 && <span style={{ color: "var(--danger)", marginLeft: 8 }}>· {vacantCount} VACANT (left)</span>}
+                </div>
+              </div>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
               <button className="wsc-btn wsc-btn-sm" onClick={onOpenProfiles} title="Set trap preferences & Bear rally scores">
                 <Sliders size={13} /> Trap Prefs &amp; Scores
               </button>
-              <button className="wsc-btn wsc-btn-sm" onClick={undo} disabled={!history.length} title="Undo">
+              <button className="wsc-btn wsc-btn-sm" onClick={undo} disabled={!history.length} title="Undo (Ctrl+Z)">
                 <Undo2 size={13} />
               </button>
-              <button className="wsc-btn wsc-btn-sm" onClick={redo} disabled={!future.length} title="Redo">
+              <button className="wsc-btn wsc-btn-sm" onClick={redo} disabled={!future.length} title="Redo (Ctrl+Y)">
                 <Redo2 size={13} />
               </button>
               <button className="wsc-btn wsc-btn-sm wsc-btn-primary" onClick={handleSave} disabled={saving || !dirty}>
@@ -1047,134 +1347,162 @@ function BearMapEditor({
               >
                 <Eye size={13} /> View Mode
               </button>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Edit Toolbar (only visible in Edit Mode) */}
-      {isEditing && (
-        <div
-          className="wsc-card"
-          style={{ padding: "10px 14px", display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}
-        >
-          <button className={`wsc-chip ${tool === "select" ? "active" : ""}`} onClick={() => setTool("select")}>
-            <MousePointer size={12} /> Select / Drag
-          </button>
-          <button className={`wsc-chip ${tool === "city" ? "active" : ""}`} onClick={() => setTool("city")}>
-            <Home size={12} /> City (2×2)
-          </button>
-          <button className={`wsc-chip ${tool === "trap" ? "active" : ""}`} onClick={() => setTool("trap")}>
-            <Target size={12} /> Trap (3×3)
-          </button>
-          <button className={`wsc-chip ${tool === "banner" ? "active" : ""}`} onClick={() => setTool("banner")}>
-            <Flag size={12} /> Banner (1×1)
-          </button>
-          <button className={`wsc-chip ${tool === "hq" ? "active" : ""}`} onClick={() => setTool("hq")}>
-            <Shield size={12} /> HQ (3×3)
-          </button>
-          <button className={`wsc-chip ${tool === "eraser" ? "active" : ""}`} onClick={() => setTool("eraser")}>
-            <Eraser size={12} /> Erase
-          </button>
-
-          <span style={{ width: 1, height: 20, background: "var(--border)", margin: "0 4px" }} />
-
-          <button
-            className={`wsc-chip ${!config.fixedLocked ? "active" : ""}`}
-            onClick={() => commitConfig((prev) => ({ ...prev, fixedLocked: !prev.fixedLocked }))}
-            title="Lock or unlock Fixed World obstacles (mines, mountains, borders)"
-          >
-            {config.fixedLocked ? <Lock size={12} /> : <Unlock size={12} />} Fixed Layer
-          </button>
-          {!config.fixedLocked && (
-            <>
-              <button className={`wsc-chip ${tool === "mine" ? "active" : ""}`} onClick={() => setTool("mine")}>
-                <Pickaxe size={12} /> Mine (2×2)
-              </button>
-              {tool === "mine" && (
-                <select
-                  className="wsc-select"
-                  style={{ width: 88, padding: "4px 6px", fontSize: 11.5 }}
-                  value={mineKind}
-                  onChange={(e) => setMineKind(e.target.value)}
-                >
-                  {MINE_KINDS.map((k) => (
-                    <option key={k.key} value={k.key}>
-                      {k.label}
-                    </option>
-                  ))}
-                </select>
-              )}
-              <button className={`wsc-chip ${tool === "terrain" ? "active" : ""}`} onClick={() => setTool("terrain")}>
-                <Mountain size={12} /> Lake / Terrain
-              </button>
-              <button className={`wsc-chip ${tool === "border" ? "active" : ""}`} onClick={() => setTool("border")}>
-                <Layers size={12} /> Border
-              </button>
-            </>
-          )}
-
-          <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
-            {[
-              ["cities", "Cities"],
-              ["banners", "Banners"],
-              ["mines", "Mines"],
-              ["rings", "Rings"],
-            ].map(([key, label]) => (
               <button
-                key={key}
-                className={`wsc-chip ${layers[key] ? "active" : ""}`}
-                style={{ padding: "4px 8px", fontSize: 11 }}
-                onClick={() => setLayers((l) => ({ ...l, [key]: !l[key] }))}
+                type="button"
+                className="wsc-btn wsc-btn-sm wsc-btn-icon"
+                onClick={toggleFullscreen}
+                title={isFullscreen ? "Exit fullscreen (F)" : "Fullscreen map (F)"}
+                aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen map"}
               >
-                {label}
+                {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+              </button>
+              <button
+                type="button"
+                className="wsc-btn wsc-btn-sm wsc-btn-danger"
+                onClick={handleDeleteCurrentMap}
+                title="Delete this Bear Map"
+              >
+                <Trash2 size={13} /> Delete
+              </button>
+            </div>
+          </div>
+
+          {/* Edit Toolbar with 3-State Lock Control */}
+          <div
+            className="wsc-card"
+            style={{ padding: "9px 14px", display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}
+          >
+            <button className={`wsc-chip ${tool === "select" ? "active" : ""}`} onClick={() => setTool("select")}>
+              <MousePointer size={12} /> Select
+            </button>
+            <button className={`wsc-chip ${tool === "city" ? "active" : ""}`} onClick={() => setTool("city")}>
+              <Home size={12} /> City
+            </button>
+            {!isTypeLocked("trap", config.lockMode) && (
+              <button className={`wsc-chip ${tool === "trap" ? "active" : ""}`} onClick={() => setTool("trap")}>
+                <Target size={12} /> Trap
+              </button>
+            )}
+            {!isTypeLocked("banner", config.lockMode) && (
+              <button className={`wsc-chip ${tool === "banner" ? "active" : ""}`} onClick={() => setTool("banner")}>
+                <Flag size={12} /> Banner
+              </button>
+            )}
+            {!isTypeLocked("hq", config.lockMode) && (
+              <button className={`wsc-chip ${tool === "hq" ? "active" : ""}`} onClick={() => setTool("hq")}>
+                <Shield size={12} /> HQ
+              </button>
+            )}
+            {!isTypeLocked("mine", config.lockMode) && (
+              <>
+                <button className={`wsc-chip ${tool === "mine" ? "active" : ""}`} onClick={() => setTool("mine")}>
+                  <Pickaxe size={12} /> Mine
+                </button>
+                {tool === "mine" && (
+                  <select
+                    className="wsc-select"
+                    style={{ width: 82, padding: "4px 6px", fontSize: 11.5 }}
+                    value={mineKind}
+                    onChange={(e) => setMineKind(e.target.value)}
+                  >
+                    {MINE_KINDS.map((k) => (
+                      <option key={k.key} value={k.key}>
+                        {k.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <button className={`wsc-chip ${tool === "terrain" ? "active" : ""}`} onClick={() => setTool("terrain")}>
+                  <Mountain size={12} /> Lake
+                </button>
+                <button className={`wsc-chip ${tool === "border" ? "active" : ""}`} onClick={() => setTool("border")}>
+                  <Layers size={12} /> Border
+                </button>
+              </>
+            )}
+            <button className={`wsc-chip ${tool === "eraser" ? "active" : ""}`} onClick={() => setTool("eraser")}>
+              <Eraser size={12} /> Erase
+            </button>
+
+            <span style={{ width: 1, height: 20, background: "var(--border)", margin: "0 4px" }} />
+
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 3 }} title="Choose which map layers stay locked">
+              {LOCK_MODES.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  className={`wsc-chip ${config.lockMode === m.id ? "active" : ""}`}
+                  style={{ padding: "4px 8px", fontSize: 11 }}
+                  onClick={() => setLockMode(m.id)}
+                  title={m.hint}
+                >
+                  {m.id === "none" ? <Unlock size={11} /> : <Lock size={11} />} {m.label}
+                </button>
+              ))}
+            </div>
+
+            <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+              {[
+                ["cities", "Cities"],
+                ["banners", "Banners"],
+                ["mines", "Mines"],
+                ["rings", "Rings"],
+              ].map(([key, label]) => (
+                <button
+                  key={key}
+                  className={`wsc-chip ${layers[key] ? "active" : ""}`}
+                  style={{ padding: "4px 8px", fontSize: 11 }}
+                  onClick={() => setLayers((l) => ({ ...l, [key]: !l[key] }))}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Trap Filter Pills + Jump-to-Player Bar (Edit Mode) */}
+          <div
+            className="wsc-card"
+            style={{ padding: "8px 14px", display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}
+          >
+            <button className={`wsc-chip ${trapFilter === "ALL" ? "active" : ""}`} onClick={() => setTrapFilter("ALL")}>
+              ALL
+            </button>
+            {config.traps.map((t) => (
+              <button
+                key={t.id}
+                className={`wsc-chip ${trapFilter === t.id ? "active" : ""}`}
+                style={trapFilter === t.id ? { borderColor: t.color, color: t.color } : undefined}
+                onClick={() => setTrapFilter(t.id)}
+              >
+                {t.label}
+                {t.time ? ` · ${t.time}` : ""}
               </button>
             ))}
+            {config.traps.length >= 2 && (
+              <button className={`wsc-chip ${trapFilter === "BRIDGE" ? "active" : ""}`} onClick={() => setTrapFilter("BRIDGE")}>
+                Bridge (Multi-Trap)
+              </button>
+            )}
+            <select
+              className="wsc-select"
+              style={{ marginLeft: "auto", width: 205, padding: "5px 8px", fontSize: 12 }}
+              value={selectedCity?.id || ""}
+              onChange={(e) => {
+                const c = config.cities.find((x) => x.id === e.target.value);
+                if (c) centerOnCity(c);
+              }}
+            >
+              <option value="">Jump to player… ({seatedCitiesSorted.length})</option>
+              {seatedCitiesSorted.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {memberById[c.memberId]?.name} ({formatGameXY(c.x, c.y, config)})
+                </option>
+              ))}
+            </select>
           </div>
-        </div>
+        </>
       )}
-
-      {/* Trap Filter Pills + Jump-to-Player Bar */}
-      <div
-        className="wsc-card"
-        style={{ padding: "8px 14px", display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}
-      >
-        <button className={`wsc-chip ${trapFilter === "ALL" ? "active" : ""}`} onClick={() => setTrapFilter("ALL")}>
-          ALL
-        </button>
-        {config.traps.map((t) => (
-          <button
-            key={t.id}
-            className={`wsc-chip ${trapFilter === t.id ? "active" : ""}`}
-            style={trapFilter === t.id ? { borderColor: t.color, color: t.color } : undefined}
-            onClick={() => setTrapFilter(t.id)}
-          >
-            {t.label}
-            {t.time ? ` · ${t.time}` : ""}
-          </button>
-        ))}
-        {config.traps.length >= 2 && (
-          <button className={`wsc-chip ${trapFilter === "BRIDGE" ? "active" : ""}`} onClick={() => setTrapFilter("BRIDGE")}>
-            Bridge (Multi-Trap)
-          </button>
-        )}
-        <select
-          className="wsc-select"
-          style={{ marginLeft: "auto", width: 205, padding: "5px 8px", fontSize: 12 }}
-          value={selectedCity?.id || ""}
-          onChange={(e) => {
-            const c = config.cities.find((x) => x.id === e.target.value);
-            if (c) centerOnCity(c);
-          }}
-        >
-          <option value="">Jump to player… ({seatedCitiesSorted.length})</option>
-          {seatedCitiesSorted.map((c) => (
-            <option key={c.id} value={c.id}>
-              {memberById[c.memberId]?.name} ({formatGameXY(c.x, c.y, config)})
-            </option>
-          ))}
-        </select>
-      </div>
 
       {/* Main Canvas: Full-Width in View Mode, Split with Right Panel in Edit Mode */}
       <div className={isEditing ? "wsc-bear-workspace" : ""}>
@@ -1227,6 +1555,11 @@ function BearMapEditor({
                     <div style={{ fontSize: 11, color: "var(--frost)", fontWeight: 700, marginTop: 3 }}>
                       {m.trapId || "Hive"} · Ring R{m.ring} · ~{m.marchSec}s march
                     </div>
+                    {selectedCity.memberId && formatMemberPref(selectedCity.memberId) && (
+                      <div style={{ fontSize: 10.5, color: "var(--amber)", marginTop: 3 }}>
+                        Prefers: {formatMemberPref(selectedCity.memberId)}
+                      </div>
+                    )}
                   </div>
                   <button
                     type="button"
@@ -1263,13 +1596,8 @@ function BearMapEditor({
             <button type="button" className="wsc-bear-fab" onClick={() => zoomBy(0.84)} title="Zoom out">
               <ZoomOut size={15} />
             </button>
-            <button
-              type="button"
-              className="wsc-bear-fab"
-              onClick={() => setViewport(computeFitViewport(config, canvasSize.w, canvasSize.h))}
-              title="Fit map"
-            >
-              <Maximize2 size={14} />
+            <button type="button" className="wsc-bear-fab" onClick={fitView} title="Fit map">
+              <Scan size={14} />
             </button>
           </div>
           <canvas
@@ -1285,7 +1613,11 @@ function BearMapEditor({
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
             onPointerCancel={onPointerUp}
-            onPointerLeave={() => setHoverCell(null)}
+            onPointerLeave={() => {
+              hoverCellRef.current = null;
+              updateHoverReadout(null);
+              if (isEditingRef.current) scheduleRender();
+            }}
           />
           <div
             style={{
@@ -1302,338 +1634,423 @@ function BearMapEditor({
           >
             <span>
               {isEditing
-                ? "Drag empty space to pan · Scroll / pinch to zoom · Drag city onto city to swap"
-                : "Drag to pan · Scroll / pinch to zoom · Click any city to inspect spot"}
+                ? "Drag empty space to pan · Scroll / pinch to zoom · Drag city onto city to swap · Ctrl+Z/Y undo · F fullscreen"
+                : "Drag to pan · Scroll / pinch to zoom · Click any city to inspect spot · F fullscreen"}
             </span>
-            {hoverCell && (
-              <span style={{ fontFamily: "var(--font-mono)", color: "var(--frost)" }}>
-                {formatGameXY(hoverCell.gx, hoverCell.gy, config)}
-              </span>
-            )}
+            <span ref={hoverCoordsRef} style={{ fontFamily: "var(--font-mono)", color: "var(--frost)", minWidth: 84, textAlign: "right" }} />
           </div>
         </div>
 
-        {/* Right Tactical Panel (only shown in Edit Mode) */}
-        {isEditing && <div style={{ display: "flex", flexDirection: "column", gap: 12, minWidth: 0 }}>
-          {/* Selected City or Trap Inspector */}
-          {selectedCity && (
-            <div className="wsc-card" style={{ padding: 14 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-                <div style={{ fontWeight: 700, fontSize: 13.5 }}>
-                  {selectedCity.memberId ? memberById[selectedCity.memberId]?.name || "Unknown" : "Empty City Slot"}
-                </div>
-                <button
-                  className={`wsc-chip ${selectedCity.locked ? "active" : ""}`}
-                  onClick={() =>
-                    commitConfig((prev) => ({
-                      ...prev,
-                      cities: prev.cities.map((c) => (c.id === selectedCity.id ? { ...c, locked: !c.locked } : c)),
-                    }))
-                  }
-                  title="Locked cities stay pinned during Auto-Fill"
-                >
-                  {selectedCity.locked ? <Lock size={11} /> : <Unlock size={11} />} {selectedCity.locked ? "Pinned" : "Pin"}
-                </button>
-              </div>
-              {(() => {
-                const m = cityMetrics(selectedCity, config);
-                const bp = selectedCity.memberId ? profileById[selectedCity.memberId] : null;
-                const g = selectedCity.memberId ? growthById[selectedCity.memberId] : null;
-                const lab = selectedCity.memberId ? labyrinthRanks[selectedCity.memberId]?.rank : null;
-                return (
-                  <div style={{ fontSize: 12, color: "var(--steel)", display: "flex", flexDirection: "column", gap: 4, marginBottom: 10 }}>
-                    <div>
-                      Zone: <strong style={{ color: m.trapColor }}>{m.trapId || "—"}</strong> · Ring <strong>R{m.ring}</strong> · Est.{" "}
-                      <strong>~{m.marchSec}s</strong> · <span style={{ fontFamily: "var(--font-mono)", color: "var(--frost)" }}>{formatGameXY(selectedCity.x, selectedCity.y, config)}</span>
-                    </div>
-                    {selectedCity.memberId && (
-                      <div style={{ fontFamily: "var(--font-mono)", fontSize: 11.5 }}>
-                        Rally: {bp?.rallyScore ? fmtPower(bp.rallyScore) : "—"} · Lab: {lab ? `#${lab}` : "—"} · Pwr:{" "}
-                        {g?.power ? fmtPower(g.power) : "—"}
-                      </div>
-                    )}
-                  </div>
-                );
-              })()}
-              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                {selectedCity.memberId && (
-                  <button
-                    className="wsc-btn wsc-btn-sm"
-                    onClick={() =>
-                      commitConfig((prev) => ({
-                        ...prev,
-                        cities: prev.cities.map((c) => (c.id === selectedCity.id ? { ...c, memberId: "", locked: false } : c)),
-                      }))
-                    }
-                  >
-                    Unseat Player
-                  </button>
-                )}
-                <button
-                  className="wsc-btn wsc-btn-sm"
-                  style={{ color: "var(--danger)" }}
-                  onClick={() => {
-                    commitConfig((prev) => ({ ...prev, cities: prev.cities.filter((c) => c.id !== selectedCity.id) }));
-                    setSelected(null);
-                  }}
-                >
-                  <Trash2 size={12} /> Remove Slot
-                </button>
-              </div>
+        {/* De-cluttered 2-Tab Right Panel (only shown in Edit Mode) */}
+        {isEditing && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 10, minWidth: 0 }}>
+            <div className="wsc-tabs" style={{ width: "100%", display: "flex" }}>
+              <button
+                type="button"
+                className={`wsc-tab ${panelTab === "autofill" ? "active" : ""}`}
+                style={{ flex: 1, fontSize: 12, padding: "6px 8px" }}
+                onClick={() => setPanelTab("autofill")}
+              >
+                Auto-Fill &amp; Pool
+              </button>
+              <button
+                type="button"
+                className={`wsc-tab ${panelTab === "inspector" ? "active" : ""}`}
+                style={{ flex: 1, fontSize: 12, padding: "6px 8px" }}
+                onClick={() => setPanelTab("inspector")}
+              >
+                Inspector &amp; Grid
+              </button>
             </div>
-          )}
 
-          {selectedTrap && (
-            <div className="wsc-card" style={{ padding: 14 }}>
-              <div style={{ fontWeight: 700, fontSize: 13.5, marginBottom: 8 }}>Bear Trap Settings ({selectedTrap.id})</div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 8 }}>
-                <div>
-                  <label className="wsc-label">Label</label>
-                  <input
-                    className="wsc-input"
-                    style={{ padding: "5px 8px", fontSize: 12 }}
-                    value={selectedTrap.label}
-                    onChange={(e) =>
-                      commitConfig((prev) => ({
-                        ...prev,
-                        traps: prev.traps.map((t) => (t.id === selectedTrap.id ? { ...t, label: e.target.value } : t)),
-                      }))
-                    }
-                  />
-                </div>
-                <div>
-                  <label className="wsc-label">UTC Time</label>
-                  <input
-                    className="wsc-input"
-                    style={{ padding: "5px 8px", fontSize: 12 }}
-                    placeholder="e.g. 14:00 UTC"
-                    value={selectedTrap.time || ""}
-                    onChange={(e) =>
-                      commitConfig((prev) => ({
-                        ...prev,
-                        traps: prev.traps.map((t) => (t.id === selectedTrap.id ? { ...t, time: e.target.value } : t)),
-                      }))
-                    }
-                  />
-                </div>
-              </div>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                <div style={{ display: "flex", gap: 5 }}>
-                  {TRAP_COLORS.map((col) => (
-                    <button
-                      key={col}
-                      type="button"
-                      onClick={() =>
+            {panelTab === "inspector" ? (
+              <>
+                {selectedCity && (
+                  <div className="wsc-card" style={{ padding: 14 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 8 }}>
+                      <div style={{ fontWeight: 700, fontSize: 13.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {selectedCity.memberId ? memberById[selectedCity.memberId]?.name || "Unknown" : "Empty City Slot"}
+                      </div>
+                      <button
+                        className={`wsc-chip ${selectedCity.locked ? "active" : ""}`}
+                        onClick={() =>
+                          commitConfig((prev) => ({
+                            ...prev,
+                            cities: prev.cities.map((c) => (c.id === selectedCity.id ? { ...c, locked: !c.locked } : c)),
+                          }))
+                        }
+                        title="Pinned cities stay locked in place during Auto-Fill"
+                      >
+                        {selectedCity.locked ? <Lock size={11} /> : <Unlock size={11} />} {selectedCity.locked ? "City Pinned" : "Pin City"}
+                      </button>
+                    </div>
+                    {(() => {
+                      const m = cityMetrics(selectedCity, config);
+                      const bp = selectedCity.memberId ? profileById[selectedCity.memberId] : null;
+                      const g = selectedCity.memberId ? growthById[selectedCity.memberId] : null;
+                      const lab = selectedCity.memberId ? labyrinthRanks[selectedCity.memberId]?.rank : null;
+                      const prefText = formatMemberPref(selectedCity.memberId);
+                      return (
+                        <div style={{ fontSize: 12, color: "var(--steel)", display: "flex", flexDirection: "column", gap: 4, marginBottom: 10 }}>
+                          <div>
+                            Zone: <strong style={{ color: m.trapColor }}>{m.trapId || "—"}</strong> · Ring <strong>R{m.ring}</strong> · Est.{" "}
+                            <strong>~{m.marchSec}s</strong> ·{" "}
+                            <span style={{ fontFamily: "var(--font-mono)", color: "var(--frost)" }}>
+                              {formatGameXY(selectedCity.x, selectedCity.y, config)}
+                            </span>
+                          </div>
+                          {prefText && (
+                            <div style={{ fontSize: 11.5, color: "var(--amber)" }}>
+                              Trap Pref: <strong>{prefText}</strong>
+                            </div>
+                          )}
+                          {selectedCity.memberId && (
+                            <div style={{ fontFamily: "var(--font-mono)", fontSize: 11.5 }}>
+                              Rally: {bp?.rallyScore ? fmtPower(bp.rallyScore) : "—"} · Lab: {lab ? `#${lab}` : "—"} · Pwr:{" "}
+                              {g?.power ? fmtPower(g.power) : "—"}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                      {selectedCity.memberId && (
+                        <button
+                          className="wsc-btn wsc-btn-sm"
+                          onClick={() =>
+                            commitConfig((prev) => ({
+                              ...prev,
+                              cities: prev.cities.map((c) => (c.id === selectedCity.id ? { ...c, memberId: "", locked: false } : c)),
+                            }))
+                          }
+                        >
+                          Unseat Player
+                        </button>
+                      )}
+                      <button
+                        className="wsc-btn wsc-btn-sm"
+                        style={{ color: "var(--danger)" }}
+                        onClick={() => {
+                          commitConfig((prev) => ({ ...prev, cities: prev.cities.filter((c) => c.id !== selectedCity.id) }));
+                          setSelected(null);
+                        }}
+                      >
+                        <Trash2 size={12} /> Remove Slot
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {selectedTrap && (
+                  <div className="wsc-card" style={{ padding: 14 }}>
+                    <div style={{ fontWeight: 700, fontSize: 13.5, marginBottom: 8 }}>Bear Trap Settings ({selectedTrap.id})</div>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 8 }}>
+                      <div>
+                        <label className="wsc-label">Label</label>
+                        <input
+                          className="wsc-input"
+                          style={{ padding: "5px 8px", fontSize: 12 }}
+                          value={selectedTrap.label}
+                          onChange={(e) =>
+                            commitConfig((prev) => ({
+                              ...prev,
+                              traps: prev.traps.map((t) => (t.id === selectedTrap.id ? { ...t, label: e.target.value } : t)),
+                            }))
+                          }
+                        />
+                      </div>
+                      <div>
+                        <label className="wsc-label">UTC Time</label>
+                        <input
+                          className="wsc-input"
+                          style={{ padding: "5px 8px", fontSize: 12 }}
+                          placeholder="e.g. 14:00 UTC"
+                          value={selectedTrap.time || ""}
+                          onChange={(e) =>
+                            commitConfig((prev) => ({
+                              ...prev,
+                              traps: prev.traps.map((t) => (t.id === selectedTrap.id ? { ...t, time: e.target.value } : t)),
+                            }))
+                          }
+                        />
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                      <div style={{ display: "flex", gap: 5 }}>
+                        {TRAP_COLORS.map((col) => (
+                          <button
+                            key={col}
+                            type="button"
+                            onClick={() =>
+                              commitConfig((prev) => ({
+                                ...prev,
+                                traps: prev.traps.map((t) => (t.id === selectedTrap.id ? { ...t, color: col } : t)),
+                              }))
+                            }
+                            style={{
+                              width: 18,
+                              height: 18,
+                              borderRadius: 99,
+                              background: col,
+                              border: selectedTrap.color === col ? "2px solid #fff" : "1px solid rgba(255,255,255,0.2)",
+                              cursor: "pointer",
+                            }}
+                          />
+                        ))}
+                      </div>
+                      {!isTypeLocked("trap", config.lockMode) && (
+                        <button
+                          className="wsc-btn wsc-btn-sm"
+                          style={{ color: "var(--danger)" }}
+                          onClick={() => {
+                            commitConfig((prev) => ({ ...prev, traps: prev.traps.filter((t) => t.id !== selectedTrap.id) }));
+                            setSelected(null);
+                          }}
+                        >
+                          <Trash2 size={12} /> Delete Trap
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {selectedHq && (
+                  <div className="wsc-card" style={{ padding: 14 }}>
+                    <div style={{ fontWeight: 700, fontSize: 13.5, marginBottom: 8 }}>Alliance HQ</div>
+                    <label className="wsc-label">Label</label>
+                    <input
+                      className="wsc-input"
+                      style={{ padding: "5px 8px", fontSize: 12, marginBottom: 8 }}
+                      value={selectedHq.label || ""}
+                      onChange={(e) =>
                         commitConfig((prev) => ({
                           ...prev,
-                          traps: prev.traps.map((t) => (t.id === selectedTrap.id ? { ...t, color: col } : t)),
+                          hqs: prev.hqs.map((h) => (h.id === selectedHq.id ? { ...h, label: e.target.value } : h)),
                         }))
                       }
-                      style={{
-                        width: 18,
-                        height: 18,
-                        borderRadius: 99,
-                        background: col,
-                        border: selectedTrap.color === col ? "2px solid #fff" : "1px solid rgba(255,255,255,0.2)",
-                        cursor: "pointer",
-                      }}
                     />
-                  ))}
-                </div>
-                <button
-                  className="wsc-btn wsc-btn-sm"
-                  style={{ color: "var(--danger)" }}
-                  onClick={() => {
-                    commitConfig((prev) => ({ ...prev, traps: prev.traps.filter((t) => t.id !== selectedTrap.id) }));
-                    setSelected(null);
-                  }}
-                >
-                  <Trash2 size={12} /> Delete Trap
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Multi-Sort Auto-Fill Card */}
-          <div className="wsc-card" style={{ padding: 14 }}>
-            <div style={{ fontWeight: 700, fontSize: 13.5, marginBottom: 4, display: "flex", alignItems: "center", gap: 6 }}>
-              <Sparkles size={14} color="var(--frost)" /> Multi-Sort Auto-Fill
-            </div>
-            <div style={{ fontSize: 11.5, color: "var(--steel-dim)", marginBottom: 8 }}>
-              Priority order (missing values fall through cleanly; pinned Ring-1 leaders stay locked):
-            </div>
-            <div style={{ display: "flex", flexDirection: "column", gap: 5, marginBottom: 10 }}>
-              {config.sortOrder.map((key, idx) => {
-                const label = BEAR_SORT_KEYS.find((k) => k.key === key)?.label || key;
-                return (
-                  <div
-                    key={key}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      padding: "6px 9px",
-                      borderRadius: 8,
-                      background: "rgba(12, 23, 38, 0.8)",
-                      border: "1px solid var(--border-soft)",
-                      fontSize: 12.5,
-                    }}
-                  >
-                    <span>
-                      <strong style={{ color: "var(--frost)", fontFamily: "var(--font-mono)", marginRight: 6 }}>{idx + 1}.</strong>
-                      {label}
-                    </span>
-                    <div style={{ display: "flex", gap: 3 }}>
+                    {!isTypeLocked("hq", config.lockMode) && (
                       <button
                         className="wsc-btn wsc-btn-sm"
-                        style={{ padding: "2px 5px" }}
-                        disabled={idx === 0}
-                        onClick={() => moveSortKey(idx, -1)}
-                        title="Move priority up"
+                        style={{ color: "var(--danger)" }}
+                        onClick={() => {
+                          commitConfig((prev) => ({ ...prev, hqs: prev.hqs.filter((h) => h.id !== selectedHq.id) }));
+                          setSelected(null);
+                        }}
                       >
-                        <ArrowUp size={11} />
+                        <Trash2 size={12} /> Delete HQ
                       </button>
-                      <button
-                        className="wsc-btn wsc-btn-sm"
-                        style={{ padding: "2px 5px" }}
-                        disabled={idx === config.sortOrder.length - 1}
-                        onClick={() => moveSortKey(idx, 1)}
-                        title="Move priority down"
-                      >
-                        <ArrowDown size={11} />
-                      </button>
-                    </div>
+                    )}
                   </div>
-                );
-              })}
-            </div>
-            <label style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 12, color: "var(--steel)", marginBottom: 5, cursor: "pointer" }}>
-              <input type="checkbox" checked={includeUnassigned} onChange={(e) => setIncludeUnassigned(e.target.checked)} />
-              Include members with no trap preference
-            </label>
-            <label style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 12, color: "var(--steel)", marginBottom: 10, cursor: "pointer" }}>
-              <input type="checkbox" checked={keepUnlockedSlots} onChange={(e) => setKeepUnlockedSlots(e.target.checked)} />
-              Keep existing city slot positions
-            </label>
-            <button className="wsc-btn wsc-btn-primary" style={{ width: "100%" }} onClick={runAutoFill}>
-              <Sparkles size={14} /> Auto-Fill Hive From Roster
-            </button>
-          </div>
+                )}
 
-          {/* Searchable Unplaced Roster Pool */}
-          <div className="wsc-card" style={{ padding: 14, display: "flex", flexDirection: "column", gap: 8 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <div style={{ fontWeight: 700, fontSize: 13.5, display: "flex", alignItems: "center", gap: 6 }}>
-                <Users size={14} color="var(--frost)" /> Unplaced Pool ({unplacedMembers.length})
-              </div>
-              <select
-                className="wsc-select"
-                style={{ width: 96, padding: "4px 6px", fontSize: 11.5 }}
-                value={poolFilter}
-                onChange={(e) => setPoolFilter(e.target.value)}
-              >
-                <option value="all">All traps</option>
-                <option value="BT1">BT1</option>
-                <option value="BT2">BT2</option>
-                <option value="BT3">BT3</option>
-                <option value="BT4">BT4</option>
-                <option value="OUTER">Outer</option>
-                <option value="none">No pref</option>
-              </select>
-            </div>
-            <div className="wsc-search" style={{ padding: "0 9px" }}>
-              <Search size={13} color="var(--steel-dim)" />
-              <input
-                style={{ padding: "6px 0", fontSize: 12.5 }}
-                placeholder="Search name, alias, Game ID…"
-                value={poolSearch}
-                onChange={(e) => setPoolSearch(e.target.value)}
-              />
-              {poolSearch && (
-                <button
-                  type="button"
-                  className="wsc-search-clear"
-                  onClick={() => setPoolSearch("")}
-                  aria-label="Clear search"
-                >
-                  <X size={12} />
-                </button>
-              )}
-            </div>
-            <div style={{ maxHeight: 240, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 }}>
-              {unplacedMembers.length === 0 ? (
-                <div style={{ fontSize: 12, color: "var(--steel-dim)", padding: "12px 4px", textAlign: "center" }}>
-                  Everyone matching this filter is seated!
-                </div>
-              ) : (
-                unplacedMembers.map((m) => {
-                  const bp = profileById[m.id];
-                  const g = growthById[m.id];
-                  const lab = labyrinthRanks[m.id]?.rank;
-                  const onOther = otherMapByMember[m.id];
-                  const isPicking = placingMemberId === m.id;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => {
-                        setPlacingMemberId(isPicking ? "" : m.id);
-                        if (!isPicking) {
-                          setPoolSearch("");
-                          setTool("city");
-                        }
-                      }}
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: 6,
-                        padding: "6px 8px",
-                        borderRadius: 8,
-                        border: `1px solid ${isPicking ? "var(--frost)" : "var(--border-soft)"}`,
-                        background: isPicking ? "rgba(111, 203, 234, 0.16)" : "rgba(12, 23, 38, 0.72)",
-                        color: "var(--white)",
-                        cursor: "pointer",
-                        textAlign: "left",
-                      }}
-                    >
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: 12.5, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                          {m.name}
-                        </div>
-                        <div style={{ fontSize: 10.5, color: "var(--steel-dim)", fontFamily: "var(--font-mono)" }}>
-                          {bp?.primaryTrap ? `${bp.primaryTrap}${bp.secondaryTrap ? `+${bp.secondaryTrap}` : ""}` : "No pref"}
-                          {bp?.rallyScore ? ` · ${fmtPower(bp.rallyScore)}` : ""}
-                          {lab ? ` · #${lab}` : ""}
-                          {g?.power ? ` · ${fmtPower(g.power)}` : ""}
-                        </div>
-                        {onOther && (
-                          <div style={{ fontSize: 10, color: "var(--amber)" }}>Also on: {onOther}</div>
-                        )}
-                      </div>
-                      <span style={{ fontSize: 10.5, color: isPicking ? "var(--frost-bright)" : "var(--steel-dim)", flexShrink: 0 }}>
-                        {isPicking ? "Placing…" : "Place"}
-                      </span>
+                {!selectedCity && !selectedTrap && !selectedHq && (
+                  <div className="wsc-card" style={{ padding: 14, fontSize: 12.5, color: "var(--steel-dim)", lineHeight: 1.45 }}>
+                    Click any city, trap, or HQ on the map to inspect coordinates, pin a city, or update trap labels &amp; UTC times.
+                  </div>
+                )}
+
+                {/* Expand Grid Card */}
+                <div className="wsc-card" style={{ padding: 14 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                    <div style={{ fontWeight: 700, fontSize: 13.5 }}>Expand Grid</div>
+                    <span style={{ fontFamily: "var(--font-mono)", fontSize: 12, color: "var(--frost)" }}>
+                      {config.width} × {config.height}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 11.5, color: "var(--steel-dim)", marginBottom: 10 }}>
+                    Grow beyond 30×24 up to 80×80. In-game X:Y coordinates stay calibrated automatically.
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+                    <button type="button" className="wsc-btn wsc-btn-sm" disabled={config.height >= 80} onClick={() => expandGrid("north")}>
+                      +4 North
                     </button>
-                  );
-                })
-              )}
-            </div>
-          </div>
+                    <button type="button" className="wsc-btn wsc-btn-sm" disabled={config.height >= 80} onClick={() => expandGrid("south")}>
+                      +4 South
+                    </button>
+                    <button type="button" className="wsc-btn wsc-btn-sm" disabled={config.width >= 80} onClick={() => expandGrid("west")}>
+                      +4 West
+                    </button>
+                    <button type="button" className="wsc-btn wsc-btn-sm" disabled={config.width >= 80} onClick={() => expandGrid("east")}>
+                      +4 East
+                    </button>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <>
+                {/* Multi-Sort Auto-Fill Card */}
+                <div className="wsc-card" style={{ padding: 14 }}>
+                  <div style={{ fontWeight: 700, fontSize: 13.5, marginBottom: 4, display: "flex", alignItems: "center", gap: 6 }}>
+                    <Sparkles size={14} color="var(--frost)" /> Multi-Sort Auto-Fill
+                  </div>
+                  <div style={{ fontSize: 11.5, color: "var(--steel-dim)", marginBottom: 8 }}>
+                    1st: <strong style={{ color: "var(--frost)" }}>Preferred Trap Time</strong> → then tie-break order (pinned cities stay locked):
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 5, marginBottom: 10 }}>
+                    {config.sortOrder.map((key, idx) => {
+                      const label = BEAR_SORT_KEYS.find((k) => k.key === key)?.label || key;
+                      return (
+                        <div
+                          key={key}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            padding: "6px 9px",
+                            borderRadius: 8,
+                            background: "rgba(12, 23, 38, 0.8)",
+                            border: "1px solid var(--border-soft)",
+                            fontSize: 12.5,
+                          }}
+                        >
+                          <span>
+                            <strong style={{ color: "var(--frost)", fontFamily: "var(--font-mono)", marginRight: 6 }}>{idx + 1}.</strong>
+                            {label}
+                          </span>
+                          <div style={{ display: "flex", gap: 3 }}>
+                            <button
+                              className="wsc-btn wsc-btn-sm"
+                              style={{ padding: "2px 5px" }}
+                              disabled={idx === 0}
+                              onClick={() => moveSortKey(idx, -1)}
+                              title="Move priority up"
+                            >
+                              <ArrowUp size={11} />
+                            </button>
+                            <button
+                              className="wsc-btn wsc-btn-sm"
+                              style={{ padding: "2px 5px" }}
+                              disabled={idx === config.sortOrder.length - 1}
+                              onClick={() => moveSortKey(idx, 1)}
+                              title="Move priority down"
+                            >
+                              <ArrowDown size={11} />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <label style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 12, color: "var(--steel)", marginBottom: 5, cursor: "pointer" }}>
+                    <input type="checkbox" checked={includeUnassigned} onChange={(e) => setIncludeUnassigned(e.target.checked)} />
+                    Include members with no trap preference
+                  </label>
+                  <label style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 12, color: "var(--steel)", marginBottom: 10, cursor: "pointer" }}>
+                    <input type="checkbox" checked={keepUnlockedSlots} onChange={(e) => setKeepUnlockedSlots(e.target.checked)} />
+                    Keep existing city slot positions
+                  </label>
+                  <button className="wsc-btn wsc-btn-primary" style={{ width: "100%" }} onClick={runAutoFill}>
+                    <Sparkles size={14} /> Auto-Fill Hive From Roster
+                  </button>
+                </div>
 
-          {/* Delete map footer */}
-          <button
-            className="wsc-btn wsc-btn-sm"
-            style={{ color: "var(--danger)", alignSelf: "flex-end" }}
-            onClick={() => {
-              if (window.confirm(`Delete Bear Map "${mapRecord.name}"? Your Roster and Trap Preferences stay safe.`)) {
-                onDelete(mapRecord.id);
-              }
-            }}
-          >
-            <Trash2 size={12} /> Delete Map
-          </button>
-        </div>}
+                {/* Searchable Unplaced Roster Pool */}
+                <div className="wsc-card" style={{ padding: 14, display: "flex", flexDirection: "column", gap: 8 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                    <div style={{ fontWeight: 700, fontSize: 13.5, display: "flex", alignItems: "center", gap: 6 }}>
+                      <Users size={14} color="var(--frost)" /> Unplaced ({unplacedMembers.length})
+                    </div>
+                    <select
+                      className="wsc-select"
+                      style={{ width: 122, padding: "4px 6px", fontSize: 11.5 }}
+                      value={poolFilter}
+                      onChange={(e) => setPoolFilter(e.target.value)}
+                    >
+                      <option value="all">All traps</option>
+                      {trapPrefOptions
+                        .filter((o) => o.value)
+                        .map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                      <option value="none">No pref</option>
+                    </select>
+                  </div>
+                  <div className="wsc-search" style={{ padding: "0 9px" }}>
+                    <Search size={13} color="var(--steel-dim)" />
+                    <input
+                      style={{ padding: "6px 0", fontSize: 12.5 }}
+                      placeholder="Search name, alias, Game ID…"
+                      value={poolSearch}
+                      onChange={(e) => setPoolSearch(e.target.value)}
+                    />
+                    {poolSearch && (
+                      <button
+                        type="button"
+                        className="wsc-search-clear"
+                        onClick={() => setPoolSearch("")}
+                        aria-label="Clear search"
+                      >
+                        <X size={12} />
+                      </button>
+                    )}
+                  </div>
+                  <div style={{ maxHeight: 260, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 }}>
+                    {unplacedMembers.length === 0 ? (
+                      <div style={{ fontSize: 12, color: "var(--steel-dim)", padding: "12px 4px", textAlign: "center" }}>
+                        Everyone matching this filter is seated!
+                      </div>
+                    ) : (
+                      unplacedMembers.map((m) => {
+                        const bp = profileById[m.id];
+                        const g = growthById[m.id];
+                        const lab = labyrinthRanks[m.id]?.rank;
+                        const onOther = otherMapByMember[m.id];
+                        const isPicking = placingMemberId === m.id;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => {
+                              setPlacingMemberId(isPicking ? "" : m.id);
+                              if (!isPicking) {
+                                setPoolSearch("");
+                                setTool("city");
+                              }
+                            }}
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              gap: 6,
+                              padding: "6px 8px",
+                              borderRadius: 8,
+                              border: `1px solid ${isPicking ? "var(--frost)" : "var(--border-soft)"}`,
+                              background: isPicking ? "rgba(111, 203, 234, 0.16)" : "rgba(12, 23, 38, 0.72)",
+                              color: "var(--white)",
+                              cursor: "pointer",
+                              textAlign: "left",
+                            }}
+                          >
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontSize: 12.5, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                {m.name}
+                              </div>
+                              <div style={{ fontSize: 10.5, color: "var(--steel-dim)", fontFamily: "var(--font-mono)" }}>
+                                {bp?.primaryTrap ? `${bp.primaryTrap}${bp.secondaryTrap ? `+${bp.secondaryTrap}` : ""}` : "No pref"}
+                                {bp?.rallyScore ? ` · ${fmtPower(bp.rallyScore)}` : ""}
+                                {lab ? ` · #${lab}` : ""}
+                                {g?.power ? ` · ${fmtPower(g.power)}` : ""}
+                              </div>
+                              {onOther && (
+                                <div style={{ fontSize: 10, color: "var(--amber)" }}>Also on: {onOther}</div>
+                              )}
+                            </div>
+                            <span style={{ fontSize: 10.5, color: isPicking ? "var(--frost-bright)" : "var(--steel-dim)", flexShrink: 0 }}>
+                              {isPicking ? "Placing…" : "Place"}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -1714,16 +2131,15 @@ export default function BearMapTab({
           </div>
 
           {!bearMaps || bearMaps.length === 0 ? (
-            <EmptyState
-              icon={MapIcon}
-              title="No Bear Maps yet"
-              body="Create NFG's State 713 starter map (BT1 + BT2 + BT3) or a standalone Trap 4 hive, then auto-fill directly from your live Roster."
-              action={
-                <button className="wsc-btn wsc-btn-primary" onClick={() => setShowNew(true)}>
-                  <Plus size={14} /> Create First Bear Map
-                </button>
-              }
-            />
+            <div className="wsc-card" style={{ textAlign: "center", paddingBottom: 28 }}>
+              <EmptyState
+                title="No Bear Maps yet"
+                body="Create NFG's State 713 starter map (BT1 + BT2 + BT3) or a standalone Trap 4 hive, then auto-fill directly from your live Roster."
+              />
+              <button className="wsc-btn wsc-btn-primary" onClick={() => setShowNew(true)}>
+                <Plus size={14} /> Create First Bear Map
+              </button>
+            </div>
           ) : (
             <div className="wsc-grid" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))" }}>
               {bearMaps.map((m) => {
@@ -1813,6 +2229,7 @@ export default function BearMapTab({
           members={members}
           growth={growth}
           bearProfiles={bearProfiles}
+          activeTraps={openMap?.config?.traps || bearMaps?.[0]?.config?.traps || []}
           onSaveBatch={onSaveProfiles}
           onClose={() => setShowProfiles(false)}
         />
