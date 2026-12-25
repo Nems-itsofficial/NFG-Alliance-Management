@@ -1,4 +1,4 @@
-import { useContext, useMemo } from "react";
+import { useContext, useEffect, useMemo } from "react";
 import { CalendarDays, Pencil, Shield, Swords, TrendingUp, X } from "lucide-react";
 import { CLASSES, CLASS_COLORS, DURATION_LABELS } from "../../lib/constants.js";
 import { fcLabel, fmtDate, fmtNum, fmtPower, tierLabel } from "../../lib/formatters.js";
@@ -31,6 +31,17 @@ export function MemberDrawer({
       .sort((a, b) => (b.ev.date || "").localeCompare(a.ev.date || ""))
       .slice(0, 12);
   }, [member, events, participation]);
+
+  useEffect(() => {
+    if (!member) return;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [member, onClose]);
 
   if (!member) return null;
 

@@ -18,6 +18,7 @@ import {
   Plus,
   Redo2,
   Save,
+  Search,
   Shield,
   Sliders,
   Sparkles,
@@ -251,13 +252,24 @@ function BearProfilesModal({ members, growth, bearProfiles, onSaveBatch, onClose
   return (
     <Modal title="Bear Trap Preferences & Rally Scores" onClose={onClose} wide>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", marginBottom: 12 }}>
-        <input
-          className="wsc-input"
-          style={{ flex: "1 1 200px" }}
-          placeholder="Search member, alias, or Game ID…"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
+        <div className="wsc-search" style={{ flex: "1 1 200px" }}>
+          <Search size={14} color="var(--steel-dim)" />
+          <input
+            placeholder="Search member, alias, or Game ID…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          {search && (
+            <button
+              type="button"
+              className="wsc-search-clear"
+              onClick={() => setSearch("")}
+              aria-label="Clear search"
+            >
+              <X size={13} />
+            </button>
+          )}
+        </div>
         <select className="wsc-select" style={{ width: 145 }} value={filterTrap} onChange={(e) => setFilterTrap(e.target.value)}>
           <option value="all">All ({activeMembers.length})</option>
           <option value="BT1">BT1</option>
@@ -1529,13 +1541,25 @@ function BearMapEditor({
                 <option value="none">No pref</option>
               </select>
             </div>
-            <input
-              className="wsc-input"
-              style={{ padding: "6px 9px", fontSize: 12.5 }}
-              placeholder="Search name, alias, Game ID…"
-              value={poolSearch}
-              onChange={(e) => setPoolSearch(e.target.value)}
-            />
+            <div className="wsc-search" style={{ padding: "0 9px" }}>
+              <Search size={13} color="var(--steel-dim)" />
+              <input
+                style={{ padding: "6px 0", fontSize: 12.5 }}
+                placeholder="Search name, alias, Game ID…"
+                value={poolSearch}
+                onChange={(e) => setPoolSearch(e.target.value)}
+              />
+              {poolSearch && (
+                <button
+                  type="button"
+                  className="wsc-search-clear"
+                  onClick={() => setPoolSearch("")}
+                  aria-label="Clear search"
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
             <div style={{ maxHeight: 240, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 }}>
               {unplacedMembers.length === 0 ? (
                 <div style={{ fontSize: 12, color: "var(--steel-dim)", padding: "12px 4px", textAlign: "center" }}>
@@ -1554,7 +1578,10 @@ function BearMapEditor({
                       type="button"
                       onClick={() => {
                         setPlacingMemberId(isPicking ? "" : m.id);
-                        if (!isPicking) setTool("city");
+                        if (!isPicking) {
+                          setPoolSearch("");
+                          setTool("city");
+                        }
                       }}
                       style={{
                         display: "flex",

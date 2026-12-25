@@ -68,6 +68,7 @@ create table if not exists participation (
   score numeric,
   strategy text default '',
   note text default '',
+  created_at timestamptz not null default now(),
   unique (event_id, member_id)
 );
 create index if not exists idx_participation_member_id on participation (member_id);

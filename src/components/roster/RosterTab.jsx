@@ -404,6 +404,16 @@ export function RosterTab({ members, growth, lastActivityByMember, rankLabels, o
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
+          {query && (
+            <button
+              type="button"
+              className="wsc-search-clear"
+              onClick={() => setQuery("")}
+              aria-label="Clear search"
+            >
+              <X size={13} />
+            </button>
+          )}
         </div>
         <select
           className="wsc-select"
@@ -490,8 +500,18 @@ export function RosterTab({ members, growth, lastActivityByMember, rankLabels, o
             selected={selected}
             onToggleOne={toggleOne}
             onToggleAllInGroup={toggleAllInGroup}
-            onEdit={onEdit}
-            onInspectMember={onInspectMember}
+            onEdit={(m) => {
+              setQuery("");
+              onEdit(m);
+            }}
+            onInspectMember={
+              onInspectMember
+                ? (m) => {
+                    setQuery("");
+                    onInspectMember(m);
+                  }
+                : undefined
+            }
             lastActivityByMember={lastActivityByMember}
             powerByMember={powerByMember}
           />

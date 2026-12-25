@@ -167,7 +167,7 @@ export async function importBackupJson(file, fallbackConfig) {
     if (!newEventId || !newMemberId) continue;
     const { error } = await supabase
       .from("participation")
-      .insert(partToRow({ ...p, eventId: newEventId, memberId: newMemberId }));
+      .insert(partToRow({ ...p, eventId: newEventId, memberId: newMemberId }, { includeCreatedAt: true }));
     if (error) throw new Error(`Failed restoring participation: ${error.message}`);
   }
 

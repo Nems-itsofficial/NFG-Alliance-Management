@@ -1,5 +1,5 @@
 import { useContext, useMemo, useState } from "react";
-import { Download, Pencil, Plus, RotateCcw, Save, Search } from "lucide-react";
+import { Download, Pencil, Plus, RotateCcw, Save, Search, X } from "lucide-react";
 import {
   CLASSES,
   CLASS_COLORS,
@@ -10,7 +10,7 @@ import {
   TRACKER_BIG_CHANGE,
   TROOP_TIERS,
 } from "../../lib/constants.js";
-import { fcLabel, fmtDate, fmtNum, fmtPower, matchesSearch, todayStr } from "../../lib/formatters.js";
+import { fcLabel, fmtDate, fmtNum, fmtPower, fmtShortDate, matchesSearch, todayStr } from "../../lib/formatters.js";
 import { matchTrackerRows, parseTrackerText, planTrackerImport } from "../../lib/trackerParser.js";
 import { LabyrinthContext } from "../../context/AppContexts.jsx";
 import { EmptyState, Modal, RankBubble, SeatTag, TrendMark } from "../common/UI.jsx";
@@ -154,14 +154,31 @@ export function LogGrowthModal({ members, profiles, initialMemberId, onClose, on
   );
 }
 
+function compactFc(val) {
+  if (!val || val === "—") return "—";
+  if (val === "Below FC") return "<FC";
+  return val.replace(/^FC/i, "");
+}
+
 function MergedClassCell({ classes, mode }) {
   const order = [
     ["infantry", "Infantry"],
     ["lancer", "Lancer"],
     ["marksman", "Marksman"],
   ];
+  const tooltip = order
+    .map(([key, label]) => {
+      const cls = classes?.[key];
+      if (mode === "tier") {
+        if (!cls || !cls.troopTier) return `${label}: —`;
+        const n = cls.troopTier === "T12" ? cls.t12Skills || 0 : 0;
+        return `${label}: ${cls.troopTier}${n > 0 ? ` ${SKILL_SUFFIX[n]}` : ""}`;
+      }
+      return `${label}: ${fcLabel(cls)}`;
+    })
+    .join(" · ");
   return (
-    <span style={{ fontFamily: "var(--font-mono)" }}>
+    <span title={tooltip} style={{ fontFamily: "var(--font-mono)", fontSize: 12.5, whiteSpace: "nowrap" }}>
       {order.map(([key], i) => {
         const cls = classes?.[key];
         let content;
@@ -177,12 +194,12 @@ function MergedClassCell({ classes, mode }) {
             );
           } else content = cls.troopTier;
         } else {
-          content = fcLabel(cls);
+          content = compactFc(fcLabel(cls));
         }
         return (
           <span key={key}>
             <span style={{ color: CLASS_COLORS[key] }}>{content}</span>
-            {i < order.length - 1 && <span style={{ color: "var(--steel-dim)" }}> / </span>}
+            {i < order.length - 1 && <span style={{ color: "var(--steel-dim)", margin: "0 2px" }}>/</span>}
           </span>
         );
       })}
@@ -649,6 +666,16 @@ export function GrowthTab({ members, growth, reliability, onEditMember }) {
             <div className="wsc-search" style={{ flex: 1, minWidth: 200, maxWidth: 340 }}>
               <Search size={14} color="var(--steel-dim)" />
               <input placeholder="Search a player or tag…" value={query} onChange={(e) => setQuery(e.target.value)} />
+              {query && (
+                <button
+                  type="button"
+                  className="wsc-search-clear"
+                  onClick={() => setQuery("")}
+                  aria-label="Clear search"
+                >
+                  <X size={13} />
+                </button>
+              )}
             </div>
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
               {[
@@ -692,10 +719,14 @@ export function GrowthTab({ members, growth, reliability, onEditMember }) {
                       Trend
                     </SortHeader>
                     <th>Furnace</th>
-                    <th style={{ textAlign: "center" }}>Troop tier</th>
-                    <th style={{ textAlign: "center" }}>FC level</th>
+                    <th style={{ textAlign: "center" }} title="Troop tier & T12 skills (Infantry / Lancer / Marksman)">
+                      Troop tier
+                    </th>
+                    <th style={{ textAlign: "center" }} title="Fire Crystal troop level (Infantry / Lancer / Marksman)">
+                      FC (I/L/M)
+                    </th>
                     <SortHeader sortKeyName="updated">Updated</SortHeader>
-                    <th style={{ width: 36 }}></th>
+                    <th style={{ width: 32 }}></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -710,24 +741,31 @@ export function GrowthTab({ members, growth, reliability, onEditMember }) {
                       const g = byMember[m.id];
                       const a = attendanceByMember[m.id];
                       return (
-                        <tr key={m.id} style={{ cursor: "pointer" }} onClick={() => onEditMember(m.id)}>
-                          <td style={{ fontWeight: 600 }}>
+                        <tr
+                          key={m.id}
+                          style={{ cursor: "pointer" }}
+                          onClick={() => {
+                            setQuery("");
+                            onEditMember(m.id);
+                          }}
+                        >
+                          <td style={{ fontWeight: 600, whiteSpace: "nowrap" }}>
                             <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
                               <RankBubble rank={m.rank} />
                               {m.name}
                             </span>
                           </td>
-                          <td style={{ fontFamily: "var(--font-mono)" }}>
+                          <td style={{ fontFamily: "var(--font-mono)", whiteSpace: "nowrap" }}>
                             {g && g.power !== "" ? <span title={fmtNum(g.power)}>{fmtPower(g.power)}</span> : "—"}
                           </td>
-                          <td style={{ fontFamily: "var(--font-mono)", color: "var(--frost)" }}>
+                          <td style={{ fontFamily: "var(--font-mono)", color: "var(--frost)", whiteSpace: "nowrap" }}>
                             {lab[m.id] ? (
                               <span title={`Score ${fmtNum(lab[m.id].score)}`}>#{lab[m.id].rank}</span>
                             ) : (
                               <span style={{ color: "var(--steel-dim)" }}>—</span>
                             )}
                           </td>
-                          <td style={{ fontFamily: "var(--font-mono)", color: "var(--steel)" }}>
+                          <td style={{ fontFamily: "var(--font-mono)", color: "var(--steel)", whiteSpace: "nowrap" }}>
                             {a ? `${a.attended}/${a.signedUp}` : "—"}
                           </td>
                           <td style={{ fontFamily: "var(--font-mono)", whiteSpace: "nowrap" }}>
@@ -740,18 +778,23 @@ export function GrowthTab({ members, growth, reliability, onEditMember }) {
                               <span style={{ color: "var(--steel-dim)" }}>—</span>
                             )}
                           </td>
-                          <td style={{ fontFamily: "var(--font-mono)" }}>{g?.furnaceLevel || "—"}</td>
-                          <td style={{ textAlign: "center" }}>
+                          <td style={{ fontFamily: "var(--font-mono)", whiteSpace: "nowrap" }}>{g?.furnaceLevel || "—"}</td>
+                          <td style={{ textAlign: "center", whiteSpace: "nowrap" }}>
                             <MergedClassCell classes={g?.classes} mode="tier" />
                           </td>
-                          <td style={{ textAlign: "center" }}>
+                          <td style={{ textAlign: "center", whiteSpace: "nowrap" }}>
                             <MergedClassCell classes={g?.classes} mode="fc" />
                           </td>
-                          <td style={{ color: "var(--steel-dim)" }}>{g ? fmtDate(g.updatedDate) : "Never"}</td>
+                          <td style={{ color: "var(--steel-dim)", whiteSpace: "nowrap" }}>
+                            <span title={g ? fmtDate(g.updatedDate) : "Never"}>
+                              {g ? fmtShortDate(g.updatedDate) : "Never"}
+                            </span>
+                          </td>
                           <td
-                            style={{ textAlign: "right" }}
+                            style={{ textAlign: "right", whiteSpace: "nowrap" }}
                             onClick={(e) => {
                               e.stopPropagation();
+                              setQuery("");
                               onEditMember(m.id);
                             }}
                           >

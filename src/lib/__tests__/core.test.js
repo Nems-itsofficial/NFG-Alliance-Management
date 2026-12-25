@@ -1,9 +1,11 @@
 import fs from "node:fs";
 import JSZip from "jszip";
 import * as XLSX from "xlsx";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+vi.mock("../../supabaseClient.js", () => ({ supabase: {} }));
 import { CANYON_TEAMS, FOUNDRY_BUILDINGS } from "../constants.js";
-import { detectLegion, fmtPower, matchesSearch, splitRoles } from "../formatters.js";
+import { partToRow, rowToPart } from "../supabaseApi.js";
+import { detectLegion, fmtPower, fmtShortDate, matchesSearch, splitRoles } from "../formatters.js";
 import { computeReliability, isEventFinal } from "../reliability.js";
 import {
   computeLabyrinthRanks,
@@ -64,6 +66,29 @@ describe("formatters", () => {
     expect(matchesSearch(member, "9988")).toBe(true);
     expect(matchesSearch(member, "nems")).toBe(true);
     expect(matchesSearch(member, "frost")).toBe(false);
+  });
+
+  it("formats short dates without a 4-digit year for single-line tables", () => {
+    expect(fmtShortDate("2026-11-29")).toMatch(/Nov\s+29|29\s+Nov/);
+    expect(fmtShortDate("2026-11-29")).not.toContain("2026");
+    expect(fmtShortDate("")).toBe("—");
+    expect(fmtShortDate("invalid")).toBe("invalid");
+  });
+
+  it("maps participation createdAt cleanly and omits created_at on normal upserts", () => {
+    const mapped = rowToPart({
+      id: "p1",
+      event_id: "e1",
+      member_id: "m1",
+      signed_up: true,
+      attended: false,
+      created_at: "2026-12-25T10:00:00.000Z",
+    });
+    expect(mapped.createdAt).toBe("2026-12-25T10:00:00.000Z");
+    const normalRow = partToRow(mapped);
+    expect(normalRow).not.toHaveProperty("created_at");
+    const restoreRow = partToRow(mapped, { includeCreatedAt: true });
+    expect(restoreRow.created_at).toBe("2026-12-25T10:00:00.000Z");
   });
 
   it("splits comma-separated roles cleanly", () => {

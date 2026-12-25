@@ -86,9 +86,10 @@ export const rowToPart = (r) => ({
   score: r.score ?? "",
   note: r.note || "",
   strategy: r.strategy || "",
+  createdAt: r.created_at || "",
 });
 
-export const partToRow = (p) => ({
+export const partToRow = (p, { includeCreatedAt = false } = {}) => ({
   event_id: p.eventId,
   member_id: p.memberId,
   signed_up: !!p.signedUp,
@@ -98,6 +99,7 @@ export const partToRow = (p) => ({
   score: p.score === "" || p.score === undefined ? null : p.score,
   note: p.note || "",
   strategy: p.strategy || "",
+  ...(includeCreatedAt && p.createdAt ? { created_at: p.createdAt } : {}),
 });
 
 export const rowToCanyon = (r) => ({
@@ -196,7 +198,7 @@ export async function fetchAllData() {
     supabase.from("members").select("*").order("created_at", { ascending: true }),
     supabase.from("growth").select("*"),
     supabase.from("events").select("*").order("date", { ascending: false }),
-    supabase.from("participation").select("*"),
+    supabase.from("participation").select("*").order("created_at", { ascending: true }),
     supabase.from("canyon_assignments").select("*").order("created_at", { ascending: false }),
     supabase.from("foundry_assignments").select("*").order("created_at", { ascending: false }),
     supabase.from("custom_assignments").select("*").order("created_at", { ascending: false }),

@@ -10,6 +10,13 @@ export const fmtDate = (d) => {
   return dt.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 };
 
+export const fmtShortDate = (d) => {
+  if (!d) return "—";
+  const dt = new Date(d + "T00:00:00");
+  if (isNaN(dt)) return d;
+  return dt.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+};
+
 export const daysAgo = (d) => {
   if (!d) return Infinity;
   const dt = new Date(d + "T00:00:00");

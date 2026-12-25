@@ -93,8 +93,27 @@ export default function App() {
   const [inspectMember, setInspectMember] = useState(null);
   const [showQuickSearch, setShowQuickSearch] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return window.localStorage.getItem("wsc_sidebar_collapsed") === "1";
+    } catch {
+      return false;
+    }
+  });
   const [toasts, setToasts] = useState([]);
   const lastFetchedRef = useRef(0);
+
+  const toggleSidebar = useCallback(() => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("wsc_sidebar_collapsed", next ? "1" : "0");
+      } catch {
+        // ignore storage failures
+      }
+      return next;
+    });
+  }, []);
 
   const dismissToast = useCallback((id) => setToasts((prev) => prev.filter((t) => t.id !== id)), []);
   const notify = useCallback((message, tone = "info") => {
@@ -185,11 +204,27 @@ export default function App() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setShowQuickSearch((v) => !v);
+        return;
+      }
+      if (e.key === "[" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const el = e.target;
+        const tag = el?.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el?.isContentEditable) return;
+        e.preventDefault();
+        toggleSidebar();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [toggleSidebar]);
+
+  useEffect(() => {
+    if (userId) return;
+    setBearMaps(null);
+    setBearProfiles(null);
+    bearLoadedRef.current = false;
+    bearFetchInFlightRef.current = false;
+  }, [userId]);
 
   useEffect(() => {
     if (!userId) return;
@@ -775,12 +810,13 @@ export default function App() {
   const upsertParticipation = useCallback(
     async (eventId, memberId, patch) => {
       const existing = participation.find((p) => p.eventId === eventId && p.memberId === memberId);
+      const isReAdding = Boolean(existing && !existing.signedUp && patch.signedUp === true);
       const merged = existing
-        ? { ...existing, ...patch }
+        ? { ...existing, ...patch, ...(isReAdding ? { createdAt: new Date().toISOString() } : {}) }
         : { eventId, memberId, signedUp: false, attended: false, durationStatus: "full", role: "joiner", score: "", note: "", ...patch };
       const { data, error } = await supabase
         .from("participation")
-        .upsert(partToRow(merged), { onConflict: "event_id,member_id" })
+        .upsert(partToRow(merged, { includeCreatedAt: isReAdding }), { onConflict: "event_id,member_id" })
         .select()
         .single();
       if (error) {
@@ -1054,6 +1090,8 @@ export default function App() {
             allianceName={config.allianceName}
             leaderName={config.leaderName}
             leaverCount={leaverCount}
+            collapsed={sidebarCollapsed}
+            onToggleCollapse={toggleSidebar}
           />
           <div className="wsc-main">
             <div className="wsc-topbar">

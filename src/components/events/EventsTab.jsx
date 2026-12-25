@@ -146,6 +146,7 @@ function AddParticipantPicker({ members, excludeIds, onAdd }) {
   const [query, setQuery] = useState("");
   const [highlighted, setHighlighted] = useState(0);
   const itemRefs = useRef([]);
+  const inputRef = useRef(null);
 
   const candidates = query
     ? members.filter((m) => m.status !== "left" && !excludeIds.has(m.id) && matchesSearch(m, query)).slice(0, 20)
@@ -159,9 +160,16 @@ function AddParticipantPicker({ members, excludeIds, onAdd }) {
     onAdd(m.id);
     setQuery("");
     setHighlighted(0);
+    inputRef.current?.focus();
   };
 
   const handleKeyDown = (e) => {
+    if (e.key === "Escape" && query) {
+      e.preventDefault();
+      e.stopPropagation();
+      setQuery("");
+      return;
+    }
     if (!candidates.length) return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
@@ -172,8 +180,6 @@ function AddParticipantPicker({ members, excludeIds, onAdd }) {
     } else if (e.key === "Enter") {
       e.preventDefault();
       select(candidates[highlighted] || candidates[0]);
-    } else if (e.key === "Escape") {
-      setQuery("");
     }
   };
 
@@ -182,6 +188,7 @@ function AddParticipantPicker({ members, excludeIds, onAdd }) {
       <div className="wsc-search">
         <Search size={14} color="var(--steel-dim)" />
         <input
+          ref={inputRef}
           placeholder="Search a member or tag to add to this event…"
           value={query}
           onChange={(e) => {
@@ -190,6 +197,19 @@ function AddParticipantPicker({ members, excludeIds, onAdd }) {
           }}
           onKeyDown={handleKeyDown}
         />
+        {query && (
+          <button
+            type="button"
+            className="wsc-search-clear"
+            onClick={() => {
+              setQuery("");
+              inputRef.current?.focus();
+            }}
+            aria-label="Clear search"
+          >
+            <X size={13} />
+          </button>
+        )}
       </div>
       {query && (
         <div className="wsc-dropdown wsc-scroll">
@@ -238,7 +258,7 @@ export function EventDetail({
   const lab = useContext(LabyrinthContext);
   const [creating, setCreating] = useState(false);
   const [markingAll, setMarkingAll] = useState(false);
-  const [sortBy, setSortBy] = useState("role_lab");
+  const [sortBy, setSortBy] = useState("added");
   const isBattle = event.mode === "strategy";
   const hasRoles = usesRoles(event.type);
 
@@ -251,10 +271,12 @@ export function EventDetail({
   }, [growth]);
 
   const partMap = {};
+  const partIndexMap = {};
   participation
     .filter((p) => p.eventId === event.id)
-    .forEach((p) => {
+    .forEach((p, idx) => {
       partMap[p.memberId] = p;
+      partIndexMap[p.memberId] = idx;
     });
   const participantIds = new Set(
     Object.entries(partMap)
@@ -265,6 +287,15 @@ export function EventDetail({
     const list = members.filter((m) => participantIds.has(m.id));
     const roleRank = (m) => (hasRoles && partMap[m.id]?.role === "sub" ? 1 : 0);
     return list.sort((a, b) => {
+      if (sortBy === "added") {
+        const ta = partMap[a.id]?.createdAt || "";
+        const tb = partMap[b.id]?.createdAt || "";
+        if (ta !== tb) return ta.localeCompare(tb);
+        const ia = partIndexMap[a.id] ?? Infinity;
+        const ib = partIndexMap[b.id] ?? Infinity;
+        if (ia !== ib) return ia - ib;
+        return a.name.localeCompare(b.name);
+      }
       if (sortBy === "role_lab") {
         const rr = roleRank(a) - roleRank(b);
         if (rr !== 0) return rr;
@@ -439,6 +470,7 @@ export function EventDetail({
         {addedMembers.length > 1 && (
           <div className="wsc-tabs" style={{ marginBottom: 12 }}>
             {[
+              ["added", "Order added"],
               ["role_lab", "Role · Lab"],
               ["power", "Power"],
               ["attendance", "Unattended"],

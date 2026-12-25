@@ -1,4 +1,4 @@
-import { useContext, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { RELIABILITY } from "../../lib/constants.js";
 import { fmtNum, formatTenure, roleColor, splitRoles } from "../../lib/formatters.js";
@@ -88,27 +88,29 @@ export function RankBadge({ rank }) {
 export function RankBubble({ rank }) {
   const colors = { R5: "#F2C94C", R4: "#6FCBEA", R3: "#9BB0C4", R2: "#657C94", R1: "#4B6075" };
   const c = colors[rank] || "#657C94";
-  const num = rank ? rank.replace("R", "") : "?";
+  const label = rank || "?";
   return (
     <span
-      title={rank}
+      title={rank || "Unranked"}
       style={{
         display: "inline-flex",
         alignItems: "center",
         justifyContent: "center",
-        width: 21,
-        height: 21,
-        borderRadius: "50%",
+        minWidth: 28,
+        height: 20,
+        padding: "0 5px",
+        borderRadius: 5,
         background: `${c}20`,
         border: `1px solid ${c}66`,
         color: c,
         fontSize: 10.5,
         fontWeight: 700,
+        letterSpacing: "0.02em",
         fontFamily: "var(--font-mono)",
         flexShrink: 0,
       }}
     >
-      {num}
+      {label}
     </span>
   );
 }
@@ -180,6 +182,16 @@ export function RoleTagInput({ value, onChange }) {
 }
 
 export function Modal({ title, onClose, children, wide }) {
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
   return (
     <div
       className="wsc-modal-wrap"
