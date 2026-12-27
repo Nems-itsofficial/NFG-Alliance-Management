@@ -1,5 +1,5 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
-import { CheckSquare, Copy, Download, Image as ImageIcon, MessageSquare, Plus, RotateCcw, Save, Shield, Sparkles, Trash2, X } from "lucide-react";
+import { CheckSquare, Copy, Download, Eye, EyeOff, Image as ImageIcon, MessageSquare, Plus, RotateCcw, Save, Shield, Sparkles, Trash2, X } from "lucide-react";
 import {
   CANYON_TEAMS,
   FOUNDRY_BUILDINGS,
@@ -12,8 +12,10 @@ import { detectLegion, fmtDate, matchesSearch, planTypeOf, todayStr, uid } from 
 import {
   allSeatedMemberIds,
   autoFillCanyonByLabyrinth,
+  carryOverFoundryMeta,
   countPairedSubs,
   countPrimarySeats,
+  findFoundryMetaSource,
   foundryPhasesByMember,
   getBuildingComments,
   getFoundryMeta,
@@ -61,6 +63,8 @@ function AssignmentModal({ onClose, onSave, events, canyonAssignments, foundryAs
     custom: 'e.g. "Alliance Championship — Dec 25"',
   };
 
+  const carriedSource = type === "foundry" && !cloneFromId ? findFoundryMetaSource(foundryAssignments, legion) : null;
+
   const build = () => {
     const base = { id: uid(), name, date };
     let clonedSeats = {};
@@ -68,7 +72,10 @@ function AssignmentModal({ onClose, onSave, events, canyonAssignments, foundryAs
       const src = cloneOptions.find((p) => p.id === cloneFromId);
       if (src?.seats) clonedSeats = JSON.parse(JSON.stringify(src.seats));
     }
-    if (type === "foundry") return { ...base, legion, seats: clonedSeats };
+    if (type === "foundry") {
+      const seats = cloneFromId ? clonedSeats : carryOverFoundryMeta(foundryAssignments, legion);
+      return { ...base, legion, seats };
+    }
     if (type === "custom") return { ...base, teams: [] };
     return { ...base, seats: clonedSeats };
   };
@@ -141,6 +148,11 @@ function AssignmentModal({ onClose, onSave, events, canyonAssignments, foundryAs
             <option value="LG1">Legion 1 (LG1)</option>
             <option value="LG2">Legion 2 (LG2)</option>
           </select>
+          {carriedSource && (
+            <div style={{ fontSize: 11.5, color: "var(--frost)", marginTop: 6 }}>
+              Comments, heroes, formations &amp; hidden buildings will carry over from &quot;{carriedSource.name}&quot;.
+            </div>
+          )}
         </div>
       )}
       <div className="wsc-field">
@@ -339,6 +351,7 @@ function FoundryEditor({
 }) {
   const [showAll, setShowAll] = useState(false);
   const [openComments, setOpenComments] = useState({});
+  const [showBuildingsPanel, setShowBuildingsPanel] = useState(false);
   const roster = members.filter((m) => m.status !== "left");
   const powerByMember = useMemo(() => {
     const map = {};
@@ -358,12 +371,19 @@ function FoundryEditor({
     setMetaDraft(getFoundryMeta(assignment.seats || {}));
     setCommentDrafts({});
     setOpenComments({});
+    setShowBuildingsPanel(false);
   }, [assignment.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const hiddenSet = useMemo(() => new Set(metaDraft.hiddenBuildings || []), [metaDraft.hiddenBuildings]);
+  const visibleBuildings = useMemo(
+    () => FOUNDRY_BUILDINGS.filter((b) => !hiddenSet.has(b.key)),
+    [hiddenSet]
+  );
+  const hiddenCount = FOUNDRY_BUILDINGS.length - visibleBuildings.length;
   const seatedIds = useMemo(() => allSeatedMemberIds(seats), [seats]);
   const phasesByMember = useMemo(() => foundryPhasesByMember(seats), [seats]);
-  const totalSeats = FOUNDRY_BUILDINGS.reduce((s, b) => s + b.seats, 0);
-  const filled = countPrimarySeats(seats, FOUNDRY_BUILDINGS);
+  const totalSeats = visibleBuildings.reduce((s, b) => s + b.seats, 0);
+  const filled = countPrimarySeats(seats, visibleBuildings);
   const subCount = countPairedSubs(seats);
   const poolFull = pool ? { ...pool, showAll, seatedIds } : null;
 
@@ -413,13 +433,26 @@ function FoundryEditor({
     saveMetaPatch({ comments: cur });
   };
 
+  const setHiddenBuildings = (keys) => {
+    const clean = Array.from(new Set(keys));
+    setMetaDraft((prev) => ({ ...prev, hiddenBuildings: clean }));
+    saveMetaPatch({ hiddenBuildings: clean });
+  };
+
+  const toggleBuildingHidden = (key) => {
+    const cur = metaDraft.hiddenBuildings || [];
+    const next = cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key];
+    setHiddenBuildings(next);
+  };
+
   const resetAllMeta = () => {
-    if (!window.confirm("Reset all Foundry comments, heroes, formations, and general notice back to template defaults?")) return;
+    if (!window.confirm("Reset all Foundry comments, heroes, formations, hidden buildings, and general notice back to template defaults?")) return;
     setMetaDraft({
       ...FOUNDRY_DEFAULT_META,
       rallyJoiners: [...FOUNDRY_DEFAULT_META.rallyJoiners],
       garrisonJoiners: [...FOUNDRY_DEFAULT_META.garrisonJoiners],
       comments: {},
+      hiddenBuildings: [],
     });
     setCommentDrafts({});
     const nextSeats = { ...seatsRef.current };
@@ -450,9 +483,23 @@ function FoundryEditor({
         </button>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <span style={{ fontSize: 12.5, color: "var(--steel-dim)", fontFamily: "var(--font-mono)" }}>
-            {filled} / {totalSeats} slots{subCount > 0 ? ` · ${subCount} sub${subCount !== 1 ? "s" : ""} paired` : ""} ·{" "}
+            {filled} / {totalSeats} slots{subCount > 0 ? ` · ${subCount} sub${subCount !== 1 ? "s" : ""} paired` : ""}
+            {hiddenCount > 0 ? ` · ${hiddenCount} hidden` : ""} ·{" "}
             {assignment.legion === "LG2" ? "Legion 2" : "Legion 1"}
           </span>
+          <button
+            type="button"
+            className="wsc-btn wsc-btn-sm"
+            style={
+              showBuildingsPanel || hiddenCount > 0
+                ? { borderColor: "var(--frost-border)", color: "var(--frost)" }
+                : undefined
+            }
+            onClick={() => setShowBuildingsPanel((v) => !v)}
+            title="Show or hide Foundry buildings in the editor and exports"
+          >
+            {hiddenCount > 0 ? <EyeOff size={13} /> : <Eye size={13} />} Buildings ({visibleBuildings.length}/{FOUNDRY_BUILDINGS.length})
+          </button>
           <button
             className="wsc-btn wsc-btn-sm"
             onClick={() => onCopyDiscord(formatFoundryDiscord(assignment, members))}
@@ -471,12 +518,133 @@ function FoundryEditor({
         </div>
       </div>
 
+      {showBuildingsPanel && (
+        <div className="wsc-card" style={{ marginBottom: 14, borderTop: "2px solid var(--frost)" }}>
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: 8,
+              flexWrap: "wrap",
+              marginBottom: 10,
+            }}
+          >
+            <div style={{ fontSize: 13.5, fontWeight: 700, color: "var(--white)", display: "flex", alignItems: "center", gap: 7 }}>
+              <Eye size={14} style={{ color: "var(--frost)" }} />
+              Show / Hide Buildings
+              <span style={{ fontSize: 11.5, color: "var(--steel-dim)", fontWeight: 500, fontFamily: "var(--font-mono)" }}>
+                {visibleBuildings.length}/{FOUNDRY_BUILDINGS.length} visible
+              </span>
+            </div>
+            <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="wsc-btn wsc-btn-sm"
+                onClick={() => setHiddenBuildings(FOUNDRY_BUILDINGS.filter((b) => b.optional).map((b) => b.key))}
+              >
+                Core only (hide optional)
+              </button>
+              <button
+                type="button"
+                className="wsc-btn wsc-btn-sm"
+                disabled={hiddenCount === 0}
+                onClick={() => setHiddenBuildings([])}
+              >
+                Show all {FOUNDRY_BUILDINGS.length}
+              </button>
+              <button
+                type="button"
+                className="wsc-btn wsc-btn-sm"
+                style={{ padding: "5px 7px" }}
+                onClick={() => setShowBuildingsPanel(false)}
+                aria-label="Close buildings panel"
+              >
+                <X size={13} />
+              </button>
+            </div>
+          </div>
+
+          <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
+            {FOUNDRY_PHASES.map((ph) => {
+              const phaseBuildings = FOUNDRY_BUILDINGS.filter((b) => b.phase === ph.phase);
+              return (
+                <div key={ph.phase} style={{ display: "flex", alignItems: "flex-start", gap: 10, flexWrap: "wrap" }}>
+                  <span
+                    style={{
+                      fontSize: 10.5,
+                      fontWeight: 700,
+                      fontFamily: "var(--font-mono)",
+                      color: "var(--steel-dim)",
+                      textTransform: "uppercase",
+                      minWidth: 62,
+                      paddingTop: 5,
+                    }}
+                  >
+                    Phase {ph.phase}
+                  </span>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap", flex: 1 }}>
+                    {phaseBuildings.map((b) => {
+                      const isHidden = hiddenSet.has(b.key);
+                      const bArr = Array.isArray(seats[b.key]) ? seats[b.key] : [];
+                      const bFilled = bArr.slice(0, b.seats).filter(Boolean).length;
+                      return (
+                        <button
+                          key={b.key}
+                          type="button"
+                          className={`wsc-chip ${isHidden ? "" : "active"}`}
+                          style={{
+                            opacity: isHidden ? 0.65 : 1,
+                            fontSize: 11.5,
+                            padding: "4px 9px",
+                          }}
+                          onClick={() => toggleBuildingHidden(b.key)}
+                          title={isHidden ? `Show ${b.label}` : `Hide ${b.label}`}
+                        >
+                          {isHidden ? (
+                            <EyeOff size={11} />
+                          ) : (
+                            <span style={{ width: 7, height: 7, borderRadius: 2, background: b.accent, display: "inline-block" }} />
+                          )}
+                          <span>{b.label}</span>
+                          {isHidden && bFilled > 0 && (
+                            <span style={{ color: "var(--warn)", fontFamily: "var(--font-mono)", fontSize: 10.5 }}>
+                              ({bFilled})
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div style={{ fontSize: 11.5, color: "var(--steel-dim)", marginTop: 10 }}>
+            Hidden buildings are omitted from PNG &amp; Discord and left blank in Excel. Seated players stay saved if you unhide them. Carries over to new Foundry plans.
+          </div>
+        </div>
+      )}
+
       {poolFull && (
         <PoolPanel pool={poolFull} roster={roster} powerByMember={powerByMember} onToggleAll={() => setShowAll((v) => !v)} />
       )}
 
+      {visibleBuildings.length === 0 && (
+        <div className="wsc-card" style={{ marginBottom: 14, textAlign: "center", padding: "28px 18px" }}>
+          <div style={{ fontSize: 13.5, color: "var(--steel-dim)", marginBottom: 10 }}>
+            All Foundry buildings are currently hidden.
+          </div>
+          <button type="button" className="wsc-btn wsc-btn-sm" onClick={() => setHiddenBuildings([])}>
+            <Eye size={13} /> Show all {FOUNDRY_BUILDINGS.length} buildings
+          </button>
+        </div>
+      )}
+
       {FOUNDRY_PHASES.map((ph) => {
-        const buildings = FOUNDRY_BUILDINGS.filter((b) => b.phase === ph.phase);
+        const buildings = FOUNDRY_BUILDINGS.filter((b) => b.phase === ph.phase && !hiddenSet.has(b.key));
+        if (buildings.length === 0) return null;
         return (
           <div key={ph.phase}>
             <div className="wsc-phase-banner">
@@ -531,6 +699,16 @@ function FoundryEditor({
                           title="View or edit Excel comments & instructions for this building"
                         >
                           <MessageSquare size={11} /> {savedCm.customized ? "Comment*" : "Comments"}
+                        </button>
+                        <button
+                          type="button"
+                          className="wsc-chip"
+                          style={{ padding: "3px 6px", fontSize: 10.5 }}
+                          onClick={() => toggleBuildingHidden(b.key)}
+                          title={`Hide ${b.label}`}
+                          aria-label={`Hide ${b.label}`}
+                        >
+                          <EyeOff size={11} />
                         </button>
                         <span style={{ fontSize: 11.5, color: "var(--steel-dim)", fontFamily: "var(--font-mono)" }}>
                           {bFilled} / {b.seats}
@@ -608,7 +786,7 @@ function FoundryEditor({
                         </div>
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                           <span style={{ fontSize: 11, color: "var(--steel-dim)" }}>
-                            Saves on blur · exports into Excel &amp; Discord
+                            Saves on blur · exports into Excel, PNG &amp; Discord
                           </span>
                           {savedCm.customized && (
                             <button
@@ -815,7 +993,7 @@ function FoundryEditor({
           value={metaDraft.generalNotice}
           onChange={(e) => updateMetaField("generalNotice", e.target.value)}
           onBlur={(e) => saveMetaPatch({ generalNotice: e.target.value })}
-          placeholder="General reminders shown in Excel D47 and Discord…"
+          placeholder="General reminders shown in Excel D47, PNG & Discord…"
         />
       </div>
     </div>

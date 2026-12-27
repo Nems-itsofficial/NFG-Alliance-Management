@@ -7,7 +7,7 @@ import "./styles/theme.css";
 import { LabyrinthContext, ReliabilityContext } from "./context/AppContexts.jsx";
 import { daysAgo, detectLegion, fmtDate, planTypeOf, todayStr, uid } from "./lib/formatters.js";
 import { computeReliability } from "./lib/reliability.js";
-import { allSeatedMemberIds } from "./lib/seats.js";
+import { allSeatedMemberIds, carryOverFoundryMeta } from "./lib/seats.js";
 import { computeLabyrinthRanks } from "./lib/trackerParser.js";
 import {
   bearMapToRow,
@@ -634,11 +634,16 @@ export default function App() {
         date: event.date,
         seats: {},
       };
+      const targetLegion = type === "foundry" ? legion || detectLegion(event.session) || "LG1" : null;
       const saved =
         type === "canyon"
           ? await createCanyonAssignment(base, event.id)
           : await createFoundryAssignment(
-              { ...base, legion: legion || detectLegion(event.session) || "LG1" },
+              {
+                ...base,
+                legion: targetLegion,
+                seats: carryOverFoundryMeta(foundryAssignments, targetLegion),
+              },
               event.id
             );
       if (!saved) return;
@@ -646,7 +651,7 @@ export default function App() {
       setTab("assignments");
       setOpenPlanRequest({ type, id: saved.id });
     },
-    [createCanyonAssignment, createFoundryAssignment]
+    [createCanyonAssignment, createFoundryAssignment, foundryAssignments]
   );
 
   const openPlan = useCallback((type, id) => {

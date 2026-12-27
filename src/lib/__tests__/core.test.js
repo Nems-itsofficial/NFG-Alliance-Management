@@ -17,8 +17,10 @@ import { clearTemplateCell, escapeXml, injectTemplateCell } from "../excelExport
 import {
   allSeatedMemberIds,
   autoFillCanyonByLabyrinth,
+  carryOverFoundryMeta,
   countPairedSubs,
   countPrimarySeats,
+  findFoundryMetaSource,
   formatSeatDisplay,
   foundryPhasesByMember,
   getBuildingComments,
@@ -481,6 +483,95 @@ describe("excel XML sanitization & OOXML template visual integrity", () => {
     expect(ws["B49"].v).toBe("Hector/Reina/Gwen");
     expect(ws["B52"].v).toBe("Jasser");
     expect(ws["C58"].v).toBe("Blachett");
+  });
+
+  it("handles hiddenBuildings normalization, omission from Discord, and meta carry-over across plans", () => {
+    // Default normalized hiddenBuildings is []
+    expect(getFoundryMeta({}).hiddenBuildings).toEqual([]);
+    expect(getFoundryMeta({ _meta: { hiddenBuildings: ["transit", 42, "repair1"] } }).hiddenBuildings).toEqual([
+      "transit",
+      "repair1",
+    ]);
+
+    const seatsWithHidden = updateFoundryMeta(
+      { proto1: ["m1"], transit: ["m2"], repair1: ["m3"] },
+      {
+        rallyRatio: "50/20/30",
+        hiddenBuildings: ["transit", "repair1", "repair2", "repair3", "repair4", "boiler"],
+        comments: { proto1: { captain: "Push north" } },
+      }
+    );
+
+    // hiddenBuildings does not pollute seated IDs and survives remapSeats
+    expect([...allSeatedMemberIds(seatsWithHidden)].sort()).toEqual(["m1", "m2", "m3"]);
+    const remapped = remapSeats(seatsWithHidden, { m1: "n1" });
+    expect(remapped._meta.hiddenBuildings).toEqual(["transit", "repair1", "repair2", "repair3", "repair4", "boiler"]);
+
+    // Discord omits hidden buildings and keeps visible ones + comments
+    const discord = formatFoundryDiscord(
+      { name: "Foundry Hidden Test", date: "2026-12-27", legion: "LG2", seats: seatsWithHidden },
+      [
+        { id: "m1", name: "Alpha" },
+        { id: "m2", name: "Beta" },
+        { id: "m3", name: "Gamma" },
+      ]
+    );
+    expect(discord).toContain("Prototype 1");
+    expect(discord).toContain("Push north");
+    expect(discord).toContain("Alpha");
+    expect(discord).not.toContain("Transit");
+    expect(discord).not.toContain("Beta");
+    expect(discord).not.toContain("Repair 1");
+    expect(discord).not.toContain("Gamma");
+    expect(discord).not.toContain("Boiler");
+
+    // Discord omits an entire phase when all buildings in that phase are hidden
+    const hideAllPhase2 = updateFoundryMeta(
+      { proto1: ["m1"], castle: ["m2"], workshops: ["m3"] },
+      { hiddenBuildings: ["castle", "workshops", "mercenary", "offensive"] }
+    );
+    const discordNoP2 = formatFoundryDiscord(
+      { name: "No Phase 2", date: "2026-12-27", legion: "LG1", seats: hideAllPhase2 },
+      [
+        { id: "m1", name: "Alpha" },
+        { id: "m2", name: "Beta" },
+        { id: "m3", name: "Gamma" },
+      ]
+    );
+    expect(discordNoP2).toContain("First 15 Minutes");
+    expect(discordNoP2).not.toContain("45 Minutes");
+    expect(discordNoP2).not.toContain("Last 10 Minutes");
+
+    // findFoundryMetaSource & carryOverFoundryMeta prefer matching legion, fall back cross-legion, and deep-clone
+    const plans = [
+      { id: "p1", name: "LG1 Latest", date: "2026-12-28", legion: "LG1", seats: { _meta: { rallyRatio: "60/10/30" } } },
+      { id: "p2", name: "LG2 Empty", date: "2026-12-29", legion: "LG2", seats: { proto1: ["m1"] } },
+      {
+        id: "p3",
+        name: "LG2 With Meta",
+        date: "2026-12-20",
+        legion: "LG2",
+        seats: {
+          _meta: {
+            rallyRatio: "50/20/30",
+            hiddenBuildings: ["transit"],
+            comments: { proto1: { captain: "Hold!" } },
+          },
+        },
+      },
+    ];
+    expect(findFoundryMetaSource(plans, "LG2")?.id).toBe("p3");
+    expect(findFoundryMetaSource(plans, "LG1")?.id).toBe("p1");
+    expect(findFoundryMetaSource(plans, "LG3")?.id).toBe("p1");
+    expect(findFoundryMetaSource([{ id: "e", seats: {} }], "LG1")).toBeNull();
+    expect(carryOverFoundryMeta([{ id: "e", seats: {} }], "LG1")).toEqual({});
+
+    const carried = carryOverFoundryMeta(plans, "LG2");
+    expect(carried._meta.rallyRatio).toBe("50/20/30");
+    carried._meta.hiddenBuildings.push("repair1");
+    carried._meta.comments.proto1.captain = "Mutated";
+    expect(plans[2].seats._meta.hiddenBuildings).toEqual(["transit"]);
+    expect(plans[2].seats._meta.comments.proto1.captain).toBe("Hold!");
   });
 });
 

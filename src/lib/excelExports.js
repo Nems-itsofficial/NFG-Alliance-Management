@@ -287,7 +287,9 @@ export async function exportFullExcel({
   const foundryRows = [];
   (foundryAssignments || []).forEach((plan) => {
     const seats = plan.seats || {};
+    const hiddenSet = new Set(getFoundryMeta(seats).hiddenBuildings || []);
     FOUNDRY_BUILDINGS.forEach((b) => {
+      if (hiddenSet.has(b.key)) return;
       const arr = seats[b.key] || [];
       for (let i = 0; i < b.seats; i++) {
         const display = formatSeatDisplay(arr[i], getPairedSub(seats, b.key, i), memberById);
@@ -585,8 +587,17 @@ export async function exportFoundryTemplate(assignment, members) {
     memberById[m.id] = m;
   });
   const seats = assignment.seats || {};
+  const rawMeta = seats._meta && typeof seats._meta === "object" ? seats._meta : {};
+  const meta = getFoundryMeta(seats);
+  const hiddenSet = new Set(meta.hiddenBuildings || []);
 
   for (const b of FOUNDRY_BUILDINGS) {
+    if (hiddenSet.has(b.key)) {
+      for (let i = 0; i < b.seats; i++) {
+        xml = clearTemplateCell(xml, `${b.col}${b.startRow + i}`);
+      }
+      continue;
+    }
     const arr = Array.isArray(seats[b.key]) ? seats[b.key] : [];
     const offensiveHasAnyFiller = b.key === "offensive" && arr.slice(1, b.seats).some(Boolean);
 
@@ -606,8 +617,6 @@ export async function exportFoundryTemplate(assignment, members) {
   }
 
   // Inject customized building comments & Troop Composition (heroes + formations) when overridden in _meta
-  const rawMeta = seats._meta && typeof seats._meta === "object" ? seats._meta : {};
-  const meta = getFoundryMeta(seats);
 
   for (const b of FOUNDRY_BUILDINGS) {
     const override = rawMeta.comments?.[b.key];

@@ -1,6 +1,6 @@
 import { CANYON_TEAMS, FOUNDRY_BUILDINGS, FOUNDRY_PHASES } from "./constants.js";
 import { fmtDate } from "./formatters.js";
-import { formatSeatDisplay, getFoundryMeta, getPairedSub } from "./seats.js";
+import { formatSeatDisplay, getBuildingComments, getFoundryMeta, getPairedSub } from "./seats.js";
 
 function toMemberMap(members) {
   const map = {};
@@ -27,6 +27,63 @@ function truncate(ctx, text, maxW) {
     s = s.slice(0, -1);
   }
   return s + "…";
+}
+
+function wrapText(ctx, text, maxW, maxLines = 4) {
+  const paragraphs = String(text || "")
+    .split(/\r?\n/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (paragraphs.length === 0 || maxLines <= 0) return [];
+  const lines = [];
+  let truncated = false;
+
+  for (let pi = 0; pi < paragraphs.length; pi++) {
+    const words = paragraphs[pi].split(/\s+/);
+    let current = "";
+    for (let wi = 0; wi < words.length; wi++) {
+      const word = words[wi];
+      const next = current ? `${current} ${word}` : word;
+      if (ctx.measureText(next).width <= maxW) {
+        current = next;
+      } else {
+        if (current) {
+          lines.push(current);
+          if (lines.length === maxLines) {
+            truncated = true;
+            break;
+          }
+          current = ctx.measureText(word).width <= maxW ? word : truncate(ctx, word, maxW);
+        } else {
+          lines.push(truncate(ctx, word, maxW));
+          if (lines.length === maxLines) {
+            truncated = wi < words.length - 1 || pi < paragraphs.length - 1;
+            break;
+          }
+          current = "";
+        }
+      }
+    }
+    if (truncated) break;
+    if (current) {
+      lines.push(current);
+      if (lines.length === maxLines) {
+        if (pi < paragraphs.length - 1) truncated = true;
+        break;
+      }
+    }
+  }
+
+  if (truncated && lines.length > 0) {
+    const lastIdx = lines.length - 1;
+    const base = lines[lastIdx].replace(/…$/, "").trimEnd();
+    let withEllipsis = `${base}…`;
+    while (withEllipsis.length > 1 && ctx.measureText(withEllipsis).width > maxW) {
+      withEllipsis = `${withEllipsis.slice(0, -2).trimEnd()}…`;
+    }
+    lines[lastIdx] = withEllipsis;
+  }
+  return lines;
 }
 
 function downloadCanvas(canvas, filename) {
@@ -106,7 +163,7 @@ function drawHeader(ctx, w, title, subtitle, badgeText, badgeColor) {
   ctx.textAlign = "left";
 }
 
-function drawTeamBox(ctx, x, y, w, h, title, accent, rows) {
+function drawTeamBox(ctx, x, y, w, h, title, accent, rows, commentLines = []) {
   roundRect(ctx, x, y, w, h, 12);
   ctx.fillStyle = "rgba(16, 30, 48, 0.92)";
   ctx.fill();
@@ -152,6 +209,25 @@ function drawTeamBox(ctx, x, y, w, h, title, accent, rows) {
     ctx.fillText(truncate(ctx, row.text, x + w - textX - 14), textX, ry);
     ry += 25;
   });
+
+  if (commentLines.length > 0) {
+    const divY = y + 48 + rows.length * 25 - 4;
+    ctx.strokeStyle = "rgba(148, 179, 208, 0.14)";
+    ctx.beginPath();
+    ctx.moveTo(x + 12, divY);
+    ctx.lineTo(x + w - 12, divY);
+    ctx.stroke();
+
+    let cy = divY + 15;
+    commentLines.forEach((item) => {
+      ctx.fillStyle = item.accent ? "#F2C94C" : "#9FB6CC";
+      ctx.font = item.accent
+        ? "600 11px 'Plus Jakarta Sans', Segoe UI, Arial, sans-serif"
+        : "500 11px 'Plus Jakarta Sans', Segoe UI, Arial, sans-serif";
+      ctx.fillText(item.text, x + 14, cy);
+      cy += 15;
+    });
+  }
 }
 
 /**
@@ -161,11 +237,13 @@ export async function exportFoundryPng(assignment, members, allianceName = "NFG"
   const byId = toMemberMap(members);
   const seats = assignment.seats || {};
   const meta = getFoundryMeta(seats);
+  const hiddenSet = new Set(meta.hiddenBuildings || []);
   const legion = assignment.legion === "LG2" ? "LG2" : "LG1";
+  const mCtx = document.createElement("canvas").getContext("2d");
 
-  // Gather active buildings grouped by phase
+  // Gather visible active buildings grouped by phase
   const phaseBlocks = FOUNDRY_PHASES.map((ph) => {
-    const cards = FOUNDRY_BUILDINGS.filter((b) => b.phase === ph.phase)
+    const cards = FOUNDRY_BUILDINGS.filter((b) => b.phase === ph.phase && !hiddenSet.has(b.key))
       .map((b) => {
         const arr = Array.isArray(seats[b.key]) ? seats[b.key] : [];
         const rows = [];
@@ -185,7 +263,7 @@ export async function exportFoundryPng(assignment, members, allianceName = "NFG"
           rows.push({ role: "Fillers", text: b.defaultFillersText || "Gathering team", muted: true });
         }
         if (rows.length === 0) return null;
-        return { b, rows, height: 48 + rows.length * 25 + 8 };
+        return { b, rows, cm: getBuildingComments(seats, b) };
       })
       .filter(Boolean);
     return { ph, cards };
@@ -196,6 +274,24 @@ export async function exportFoundryPng(assignment, members, allianceName = "NFG"
   const gap = 16;
   const colW = (W - pad * 2 - gap) / 2;
 
+  const buildCardLayout = (card, cardW) => {
+    const commentLines = [];
+    if (card.cm.captain.trim()) {
+      mCtx.font = "600 11px 'Plus Jakarta Sans', Segoe UI, Arial, sans-serif";
+      wrapText(mCtx, `Captain: ${card.cm.captain.trim()}`, cardW - 28, 2).forEach((text) => {
+        commentLines.push({ text, accent: true });
+      });
+    }
+    if (card.cm.team.trim()) {
+      mCtx.font = "500 11px 'Plus Jakarta Sans', Segoe UI, Arial, sans-serif";
+      wrapText(mCtx, card.cm.team.trim(), cardW - 28, 5).forEach((text) => {
+        commentLines.push({ text, accent: false });
+      });
+    }
+    const height = 48 + card.rows.length * 25 + (commentLines.length > 0 ? 14 + commentLines.length * 15 : 8);
+    return { ...card, commentLines, height };
+  };
+
   // Measure total height
   let y = 122;
   const placements = [];
@@ -203,15 +299,18 @@ export async function exportFoundryPng(assignment, members, allianceName = "NFG"
     placements.push({ kind: "phase", y, ph });
     y += 38;
     for (let i = 0; i < cards.length; i += 2) {
-      const left = cards[i];
-      const right = cards[i + 1];
-      const fullWidth = !right && (left.b.key === "offensive" || cards.length === 1);
+      const leftRaw = cards[i];
+      const rightRaw = cards[i + 1];
+      const fullWidth = !rightRaw && (leftRaw.b.key === "offensive" || cards.length === 1);
+      const leftW = fullWidth ? W - pad * 2 : colW;
+      const left = buildCardLayout(leftRaw, leftW);
+      const right = rightRaw ? buildCardLayout(rightRaw, colW) : null;
       const rowH = right ? Math.max(left.height, right.height) : left.height;
       placements.push({
         kind: "card",
         x: pad,
         y,
-        w: fullWidth ? W - pad * 2 : colW,
+        w: leftW,
         h: rowH,
         card: left,
       });
@@ -223,8 +322,12 @@ export async function exportFoundryPng(assignment, members, allianceName = "NFG"
     y += 6;
   });
 
-  // Footer note bar (includes customizable Heroes & Formations)
-  const footerH = 74;
+  // Footer note bar (includes customizable Heroes, Formations & General Notice)
+  mCtx.font = "600 11.5px 'Plus Jakarta Sans', Segoe UI, Arial, sans-serif";
+  const noticeLines = meta.generalNotice.trim()
+    ? wrapText(mCtx, `NOTICE: ${meta.generalNotice.trim()}`, W - pad * 2, 2)
+    : [];
+  const footerH = 74 + (noticeLines.length > 0 ? noticeLines.length * 16 + 10 : 0);
   const H = Math.max(380, y + footerH + 24);
   const scale = 2;
   const canvas = document.createElement("canvas");
@@ -254,31 +357,44 @@ export async function exportFoundryPng(assignment, members, allianceName = "NFG"
       ctx.lineTo(W - pad, p.y + 28);
       ctx.stroke();
     } else {
-      drawTeamBox(ctx, p.x, p.y, p.w, p.h, p.card.b.label, p.card.b.accent, p.card.rows);
+      drawTeamBox(ctx, p.x, p.y, p.w, p.h, p.card.b.label, p.card.b.accent, p.card.rows, p.card.commentLines);
     }
   });
 
   const rJoin = meta.rallyJoiners.filter(Boolean).join(" / ");
   const gJoin = meta.garrisonJoiners.filter(Boolean).join(" / ");
+  let fy = H - footerH + 16;
   ctx.fillStyle = "#ECF5FA";
   ctx.font = "600 11.5px 'Geist Mono', Consolas, monospace";
   ctx.fillText(
     truncate(ctx, `RALLY (${meta.rallyRatio}): ${meta.rallyLead || "—"}${rJoin ? `  ·  Joiners: ${rJoin}` : ""}`, W - pad * 2),
     pad,
-    H - 58
+    fy
   );
+  fy += 18;
   ctx.fillText(
     truncate(ctx, `GARRISON (${meta.garrisonRatio}): ${meta.garrisonLead || "—"}${gJoin ? `  ·  Joiners: ${gJoin}` : ""}`, W - pad * 2),
     pad,
-    H - 40
+    fy
   );
+  fy += 18;
+
+  if (noticeLines.length > 0) {
+    fy += 4;
+    ctx.fillStyle = "#F2C94C";
+    ctx.font = "600 11.5px 'Plus Jakarta Sans', Segoe UI, Arial, sans-serif";
+    noticeLines.forEach((line) => {
+      ctx.fillText(line, pad, fy);
+      fy += 16;
+    });
+  }
 
   ctx.fillStyle = "#657C94";
   ctx.font = "500 11.5px 'Plus Jakarta Sans', Segoe UI, Arial, sans-serif";
   ctx.fillText(
     "Primary / Sub format = paired backup · Join Discord voice & follow R4 calls · Generated by Alliance Command",
     pad,
-    H - 20
+    H - 18
   );
 
   await downloadCanvas(canvas, `${(assignment.name || `foundry-${legion.toLowerCase()}`).replace(/[^a-z0-9]+/gi, "-")}.png`);

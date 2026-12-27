@@ -117,6 +117,9 @@ export function getFoundryMeta(seats) {
     garrisonJoiners: normJoiners(raw.garrisonJoiners, FOUNDRY_DEFAULT_META.garrisonJoiners),
     generalNotice: raw.generalNotice !== undefined ? String(raw.generalNotice) : FOUNDRY_DEFAULT_META.generalNotice,
     comments: raw.comments && typeof raw.comments === "object" ? raw.comments : {},
+    hiddenBuildings: Array.isArray(raw.hiddenBuildings)
+      ? raw.hiddenBuildings.filter((k) => typeof k === "string")
+      : [],
   };
 }
 
@@ -139,6 +142,25 @@ export function updateFoundryMeta(seats, patch) {
     nextMeta.comments = patch.comments;
   }
   return { ...base, _meta: nextMeta };
+}
+
+export function findFoundryMetaSource(foundryAssignments, legion) {
+  const candidates = (foundryAssignments || []).filter(
+    (p) => p?.seats?._meta && typeof p.seats._meta === "object" && Object.keys(p.seats._meta).length > 0
+  );
+  if (candidates.length === 0) return null;
+  const sorted = [...candidates].sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+  if (legion) {
+    const match = sorted.find((p) => (p.legion || "LG1") === legion);
+    if (match) return match;
+  }
+  return sorted[0];
+}
+
+export function carryOverFoundryMeta(foundryAssignments, legion) {
+  const src = findFoundryMetaSource(foundryAssignments, legion);
+  if (!src) return {};
+  return { _meta: JSON.parse(JSON.stringify(src.seats._meta)) };
 }
 
 export function remapSeats(seats, memberMap) {

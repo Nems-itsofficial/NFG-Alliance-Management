@@ -35,13 +35,14 @@ export function formatFoundryDiscord(assignment, members) {
   const byId = toMemberMap(members);
   const seats = assignment.seats || {};
   const meta = getFoundryMeta(seats);
+  const hiddenSet = new Set(meta.hiddenBuildings || []);
   const legionLabel = assignment.legion === "LG2" ? "LG2" : "LG1";
   const lines = [
     `## 🔥 ${assignment.name || `Foundry ${legionLabel}`} — **${legionLabel}**${assignment.date ? ` (${fmtDate(assignment.date)})` : ""}`,
   ];
 
   FOUNDRY_PHASES.forEach((ph) => {
-    const buildings = FOUNDRY_BUILDINGS.filter((b) => b.phase === ph.phase);
+    const buildings = FOUNDRY_BUILDINGS.filter((b) => b.phase === ph.phase && !hiddenSet.has(b.key));
     const phaseLines = [];
     buildings.forEach((b) => {
       const arr = Array.isArray(seats[b.key]) ? seats[b.key] : [];
