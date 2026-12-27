@@ -315,6 +315,96 @@ describe("excel XML sanitization & OOXML template visual integrity", () => {
     const mediaFiles = Object.keys(zip.files).filter((k) => k.startsWith("xl/media/"));
     expect(mediaFiles.length).toBe(3);
   });
+
+  it("Foundry partial-fill export never swallows adjacent role cells, headers, or row boundaries", async () => {
+    const zip = await JSZip.loadAsync(fs.readFileSync("public/templates/Foundry_Template.xlsx"));
+    const origXml = await zip.file("xl/worksheets/sheet1.xml").async("string");
+    const origRowOpens = (origXml.match(/<row\b/g) || []).length;
+    const origRowCloses = (origXml.match(/<\/row>/g) || []).length;
+
+    let xml = injectTemplateCell(origXml, "J1", "FOUNDRY LG2");
+    const sampleSeats = {
+      proto1: ["Borek", "MorningWood/MommyRed"],
+      proto2: ["DrFoxyLaLu", "Nangningnong~/Nemesis"],
+      boiler: ["Moo~", "BadWolfRose/Moon"],
+      castle: ["Borek"],
+      munition: ["iamjw", "MorningWood"],
+      mercenary: ["DrFoxyLaLu", "5zell"],
+      arsenal: ["SleepyWhale", "Neevilwtired"],
+    };
+
+    for (const b of FOUNDRY_BUILDINGS) {
+      const arr = Array.isArray(sampleSeats[b.key]) ? sampleSeats[b.key] : [];
+      const offensiveHasAnyFiller = b.key === "offensive" && arr.slice(1, b.seats).some(Boolean);
+      for (let i = 0; i < b.seats; i++) {
+        const cellRef = `${b.col}${b.startRow + i}`;
+        const display = arr[i] || "";
+        if (display) xml = injectTemplateCell(xml, cellRef, display);
+        else if (b.key === "castle" && i === 0 && b.blankDefault) xml = injectTemplateCell(xml, cellRef, b.blankDefault);
+        else if (b.key === "offensive" && i === 1 && !offensiveHasAnyFiller && b.defaultFillersText)
+          xml = injectTemplateCell(xml, cellRef, b.defaultFillersText);
+        else xml = clearTemplateCell(xml, cellRef);
+      }
+    }
+
+    expect((xml.match(/<row\b/g) || []).length).toBe(origRowOpens);
+    expect((xml.match(/<\/row>/g) || []).length).toBe(origRowCloses);
+
+    zip.file("xl/worksheets/sheet1.xml", xml);
+    const outBuf = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
+    const wb = XLSX.read(outBuf, { type: "buffer" });
+    const ws = wb.Sheets[wb.SheetNames[0]];
+
+    expect(ws["G10"]?.v).toBe("captain");
+    expect(ws["G11"]?.v).toBe("filler/joiner");
+    expect(ws["B19"]?.v).toBe("Repair 3:");
+    expect(ws["C16"]?.v).toContain("Prototype 1");
+    expect(ws["G16"]?.v).toContain("Transit");
+    expect(ws["C20"]?.v).toContain("Prototype 2");
+    expect(ws["G20"]?.v).toContain("Boiler");
+    expect(ws["C40"]?.v).toBe("Rally leader");
+    expect(ws["B41"]?.v).toBe("Gathering team");
+    expect(ws["B46"]?.v).toBe("Troop Composition");
+    expect(ws["F10"]?.v).toBeUndefined();
+    expect(ws["B40"]?.v).toBeUndefined();
+    expect(ws["B42"]?.v).toBeUndefined();
+  });
+
+  it("Canyon partial-fill export preserves all rows and adjacent cells when seats are empty", async () => {
+    const zip = await JSZip.loadAsync(fs.readFileSync("public/templates/NFG_Canyon_Template.xlsx"));
+    const origXml = await zip.file("xl/worksheets/sheet1.xml").async("string");
+    const origRowOpens = (origXml.match(/<row\b/g) || []).length;
+    const origRowCloses = (origXml.match(/<\/row>/g) || []).length;
+    const origWb = XLSX.read(fs.readFileSync("public/templates/NFG_Canyon_Template.xlsx"), { type: "buffer" });
+    const origWs = origWb.Sheets[origWb.SheetNames[0]];
+
+    let xml = origXml;
+    const sampleSeats = { anchor: ["AnchorOne"], wall: ["WallOne"] };
+    for (const team of CANYON_TEAMS) {
+      const arr = sampleSeats[team.key] || [];
+      for (let i = 0; i < team.seats; i++) {
+        const cellRef = `C${team.startRow + i}`;
+        xml = arr[i] ? injectTemplateCell(xml, cellRef, arr[i]) : clearTemplateCell(xml, cellRef);
+      }
+    }
+
+    expect((xml.match(/<row\b/g) || []).length).toBe(origRowOpens);
+    expect((xml.match(/<\/row>/g) || []).length).toBe(origRowCloses);
+
+    zip.file("xl/worksheets/sheet1.xml", xml);
+    const outBuf = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
+    const wb = XLSX.read(outBuf, { type: "buffer" });
+    const ws = wb.Sheets[wb.SheetNames[0]];
+
+    expect(ws["C4"]?.v).toBe("AnchorOne");
+    expect(ws["C25"]?.v).toBe("WallOne");
+    expect(ws["C5"]?.v).toBeUndefined();
+    for (let r = 1; r <= 40; r++) {
+      for (const col of ["A", "B", "E", "F"]) {
+        expect(ws[`${col}${r}`]?.v).toBe(origWs[`${col}${r}`]?.v);
+      }
+    }
+  });
 });
 
 describe("bear map engine, NFG 4-trap presets & 3-key cascading multi-sort", () => {

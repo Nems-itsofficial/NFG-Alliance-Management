@@ -61,31 +61,41 @@ function downloadBlob(blob, filename) {
   URL.revokeObjectURL(url);
 }
 
+// Safe tag-boundary replacement that handles both self-closing (<c .../>) and body (<c ...>...</c>) cells
+// without ever letting regex backtrack across adjacent cells or rows.
+function replaceTemplateCell(xml, cellRef, buildReplacement) {
+  const openRe = new RegExp(`<c r="${cellRef}"([^>]*)>`);
+  const match = openRe.exec(xml);
+  if (!match) return xml;
+  const start = match.index;
+  const tag = match[0];
+  const rawAttrs = match[1];
+  if (tag.endsWith("/>")) {
+    const attrs = rawAttrs.slice(0, -1);
+    return xml.slice(0, start) + buildReplacement(attrs, true) + xml.slice(start + tag.length);
+  }
+  const closeIdx = xml.indexOf("</c>", start + tag.length);
+  if (closeIdx === -1) return xml;
+  return xml.slice(0, start) + buildReplacement(rawAttrs, false) + xml.slice(closeIdx + 4);
+}
+
 // Writes inline string while preserving the exact template cell style `s="..."`.
 export function injectTemplateCell(xml, cellRef, displayName) {
   const nameXml = `<is><t xml:space="preserve">${escapeXml(displayName)}</t></is>`;
-  const replaceWith = (attrs) => {
+  return replaceTemplateCell(xml, cellRef, (attrs) => {
     const styleMatch = attrs.match(/s="(\d+)"/);
     const s = styleMatch ? ` s="${styleMatch[1]}"` : "";
     return `<c r="${cellRef}"${s} t="inlineStr">${nameXml}</c>`;
-  };
-  const selfClose = new RegExp(`<c r="${cellRef}"([^>]*)/>`);
-  const withBody = new RegExp(`<c r="${cellRef}"([^>]*)>.*?</c>`);
-  if (selfClose.test(xml)) return xml.replace(selfClose, (_, attrs) => replaceWith(attrs));
-  if (withBody.test(xml)) return xml.replace(withBody, (_, attrs) => replaceWith(attrs));
-  return xml;
+  });
 }
 
 // Clears cell content while preserving the exact template cell style `s="..."`.
 export function clearTemplateCell(xml, cellRef) {
-  const replaceWith = (attrs) => {
+  return replaceTemplateCell(xml, cellRef, (attrs) => {
     const styleMatch = attrs.match(/s="(\d+)"/);
     const s = styleMatch ? ` s="${styleMatch[1]}"` : "";
     return `<c r="${cellRef}"${s}/>`;
-  };
-  const withBody = new RegExp(`<c r="${cellRef}"([^>]*)>.*?</c>`);
-  if (withBody.test(xml)) return xml.replace(withBody, (_, attrs) => replaceWith(attrs));
-  return xml;
+  });
 }
 
 /**
@@ -567,7 +577,7 @@ export async function exportFoundryTemplate(assignment, members) {
   const wbFile = zip.file("xl/workbook.xml");
   if (wbFile) {
     const wbXml = await wbFile.async("string");
-    zip.file("xl/workbook.xml", wbXml.replace(/name="[^"]*"/, `name="Foundry ${legion}"`));
+    zip.file("xl/workbook.xml", wbXml.replace(/(<sheet\b[^>]*\bname=")[^"]*(")/, `$1Foundry ${legion}$2`));
   }
 
   const memberById = {};
