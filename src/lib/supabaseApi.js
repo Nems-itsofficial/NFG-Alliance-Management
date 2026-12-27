@@ -211,8 +211,9 @@ export async function fetchAllData() {
         inactivityDays: settingsRes.data.inactivity_days ?? 10,
         leaverRetentionDays: settingsRes.data.leaver_retention_days ?? 90,
         rankLabels: settingsRes.data.rank_labels || {},
+        discordWebhooks: Array.isArray(settingsRes.data.discord_webhooks) ? settingsRes.data.discord_webhooks : [],
       }
-    : { allianceName: "", leaderName: "", inactivityDays: 10, leaverRetentionDays: 90, rankLabels: {} };
+    : { allianceName: "", leaderName: "", inactivityDays: 10, leaverRetentionDays: 90, rankLabels: {}, discordWebhooks: [] };
 
   return {
     config,

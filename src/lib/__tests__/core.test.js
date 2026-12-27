@@ -52,7 +52,13 @@ import {
   parseBearScore,
   tileKey,
 } from "../bearMap.js";
-import { clampViewport } from "../bearCanvas.js";
+import { clampViewport, computeFitViewport, computeTerritoryTiles, gridToScreen, screenToGrid } from "../bearCanvas.js";
+import {
+  isValidDiscordWebhookUrl,
+  maskDiscordWebhookUrl,
+  pickDefaultWebhookId,
+  splitDiscordMessage,
+} from "../discordPush.js";
 
 describe("formatters", () => {
   it("formats powers cleanly across K/M/B ranges", () => {
@@ -818,5 +824,79 @@ describe("bear map engine, NFG 4-trap presets & 3-key cascading multi-sort", () 
     const clamped = clampViewport({ tileSize: 20, offsetX: -5000, offsetY: 5000 }, cfg, 800, 600);
     expect(clamped.offsetX).toBeGreaterThan(-5000);
     expect(clamped.offsetY).toBeLessThan(5000);
+  });
+
+  it("projects 45° isometric view symmetrically and computes HQ (15x15) & Banner (7x7) territory footprints", () => {
+    const cfg = buildPresetConfig("nfg_713");
+    const vp = computeFitViewport(cfg, 1000, 700, "iso");
+    expect(vp.tileSize).toBeGreaterThanOrEqual(10);
+    expect(vp.tileSize).toBeLessThanOrEqual(48);
+
+    // Round-trip projection check for multiple interior tiles
+    for (const [gx, gy] of [
+      [0, 0],
+      [10, 5],
+      [21, 14],
+      [29, 23],
+    ]) {
+      const center = gridToScreen(gx + 0.5, gy + 0.5, vp, "iso");
+      const back = screenToGrid(center.sx, center.sy, vp, "iso");
+      expect(back).toEqual({ gx, gy });
+    }
+
+    const isoClamped = clampViewport({ tileSize: 20, offsetX: -9999, offsetY: 9999 }, cfg, 800, 600, "iso");
+    expect(isoClamped.offsetX).toBeGreaterThan(-9999);
+    expect(isoClamped.offsetY).toBeLessThan(9999);
+
+    // HQ (3x3) at (10,10) inside 30x30 grid -> exact 15x15 = 225 tiles
+    const hqOnly = { width: 30, height: 30, hqs: [{ id: "h1", x: 10, y: 10 }], banners: [] };
+    expect(computeTerritoryTiles(hqOnly).size).toBe(225);
+
+    // Banner (1x1) at (10,10) inside 30x30 grid -> exact 7x7 = 49 tiles
+    const bannerOnly = { width: 30, height: 30, hqs: [], banners: ["10,10"] };
+    expect(computeTerritoryTiles(bannerOnly).size).toBe(49);
+
+    // Banner at corner (0,0) clips cleanly to 4x4 = 16 tiles
+    const cornerBanner = { width: 30, height: 30, hqs: [], banners: ["0,0"] };
+    expect(computeTerritoryTiles(cornerBanner).size).toBe(16);
+  });
+});
+
+describe("discord push validation, chunking & channel routing", () => {
+  it("validates strictly official Discord Webhook URLs and masks tokens", () => {
+    const valid = "https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyz0123456789-_ABCDEF";
+    const canary = "https://canary.discord.com/api/webhooks/1234567890123456789/abcdefghijklmnopqrstuvwxyz0123456789";
+    const legacy = "https://discordapp.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyz0123456789";
+
+    expect(isValidDiscordWebhookUrl(valid)).toBe(true);
+    expect(isValidDiscordWebhookUrl(canary)).toBe(true);
+    expect(isValidDiscordWebhookUrl(legacy)).toBe(true);
+    expect(isValidDiscordWebhookUrl("http://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyz0123456789")).toBe(false);
+    expect(isValidDiscordWebhookUrl("https://evil.example/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyz0123456789")).toBe(false);
+    expect(isValidDiscordWebhookUrl("https://discord.com/api/webhooks/123/short")).toBe(false);
+    expect(maskDiscordWebhookUrl(valid)).toBe("…/webhooks/…5678/…CDEF");
+  });
+
+  it("splits long messages cleanly on line boundaries without losing content", () => {
+    const lines = Array.from({ length: 120 }, (_, i) => `Line ${i + 1}: Player${i + 1} assigned to building`);
+    const full = lines.join("\n");
+    const chunks = splitDiscordMessage(full, 1950);
+    expect(chunks.length).toBeGreaterThan(1);
+    chunks.forEach((c) => expect(c.length).toBeLessThanOrEqual(1950));
+    expect(chunks.join("\n")).toBe(full);
+    expect(splitDiscordMessage("   ")).toEqual([]);
+  });
+
+  it("picks category-specific webhook first, then general fallback, then first entry", () => {
+    const hooks = [
+      { id: "h1", name: "announcements", defaultFor: "general" },
+      { id: "h2", name: "foundry-lineups", defaultFor: "foundry" },
+      { id: "h3", name: "bear-map", defaultFor: "bear" },
+    ];
+    expect(pickDefaultWebhookId(hooks, "foundry")).toBe("h2");
+    expect(pickDefaultWebhookId(hooks, "bear")).toBe("h3");
+    expect(pickDefaultWebhookId(hooks, "canyon")).toBe("h1");
+    expect(pickDefaultWebhookId([{ id: "only", defaultFor: "foundry" }], "canyon")).toBe("only");
+    expect(pickDefaultWebhookId([], "foundry")).toBe("");
   });
 });

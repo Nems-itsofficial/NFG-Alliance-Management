@@ -192,6 +192,7 @@ export async function importBackupJson(file, fallbackConfig) {
       inactivity_days: cfg.inactivityDays,
       leaver_retention_days: cfg.leaverRetentionDays,
       rank_labels: cfg.rankLabels || {},
+      discord_webhooks: Array.isArray(cfg.discordWebhooks) ? cfg.discordWebhooks : [],
     })
     .eq("id", 1);
   if (cfgErr) throw new Error(`Failed restoring settings: ${cfgErr.message}`);

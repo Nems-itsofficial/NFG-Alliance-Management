@@ -1,6 +1,8 @@
 import { CANYON_TEAMS, FOUNDRY_BUILDINGS, FOUNDRY_PHASES } from "./constants.js";
 import { fmtDate } from "./formatters.js";
 import { formatSeatDisplay, getBuildingComments, getFoundryMeta, getPairedSub } from "./seats.js";
+import { normalizeConfig } from "./bearMap.js";
+import { computeFitViewport, renderBearCanvas } from "./bearCanvas.js";
 
 function toMemberMap(members) {
   const map = {};
@@ -86,24 +88,27 @@ function wrapText(ctx, text, maxW, maxLines = 4) {
   return lines;
 }
 
-function downloadCanvas(canvas, filename) {
+function canvasToBlob(canvas) {
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => {
       if (!blob) {
         reject(new Error("Could not generate PNG image"));
         return;
       }
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-      resolve();
+      resolve(blob);
     }, "image/png");
   });
+}
+
+function downloadBlobFile(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 }
 
 function drawBackdrop(ctx, w, h) {
@@ -231,9 +236,9 @@ function drawTeamBox(ctx, x, y, w, h, title, accent, rows, commentLines = []) {
 }
 
 /**
- * Generates a crisp high-DPI PNG graphic for a Foundry Battle legion plan.
+ * Renders a crisp high-DPI PNG blob for a Foundry Battle legion plan.
  */
-export async function exportFoundryPng(assignment, members, allianceName = "NFG") {
+export async function renderFoundryPngBlob(assignment, members, allianceName = "NFG") {
   const byId = toMemberMap(members);
   const seats = assignment.seats || {};
   const meta = getFoundryMeta(seats);
@@ -397,13 +402,22 @@ export async function exportFoundryPng(assignment, members, allianceName = "NFG"
     H - 18
   );
 
-  await downloadCanvas(canvas, `${(assignment.name || `foundry-${legion.toLowerCase()}`).replace(/[^a-z0-9]+/gi, "-")}.png`);
+  const blob = await canvasToBlob(canvas);
+  return {
+    blob,
+    filename: `${(assignment.name || `foundry-${legion.toLowerCase()}`).replace(/[^a-z0-9]+/gi, "-")}.png`,
+  };
+}
+
+export async function exportFoundryPng(assignment, members, allianceName = "NFG") {
+  const { blob, filename } = await renderFoundryPngBlob(assignment, members, allianceName);
+  downloadBlobFile(blob, filename);
 }
 
 /**
- * Generates a crisp high-DPI PNG graphic for a Canyon Clash plan.
+ * Renders a crisp high-DPI PNG blob for a Canyon Clash plan.
  */
-export async function exportCanyonPng(assignment, members, allianceName = "NFG") {
+export async function renderCanyonPngBlob(assignment, members, allianceName = "NFG") {
   const byId = toMemberMap(members);
   const seats = assignment.seats || {};
 
@@ -487,5 +501,149 @@ export async function exportCanyonPng(assignment, members, allianceName = "NFG")
     H - 22
   );
 
-  await downloadCanvas(canvas, `${(assignment.name || "canyon-clash").replace(/[^a-z0-9]+/gi, "-")}.png`);
+  const blob = await canvasToBlob(canvas);
+  return {
+    blob,
+    filename: `${(assignment.name || "canyon-clash").replace(/[^a-z0-9]+/gi, "-")}.png`,
+  };
+}
+
+export async function exportCanyonPng(assignment, members, allianceName = "NFG") {
+  const { blob, filename } = await renderCanyonPngBlob(assignment, members, allianceName);
+  downloadBlobFile(blob, filename);
+}
+
+/**
+ * Renders a high-DPI PNG blob for a Bear Map hive layout (respects 45° / Top-Down view, Territory overlay & Trap filter).
+ */
+export async function renderBearMapPngBlob({
+  mapRecord,
+  config: rawConfig,
+  members,
+  layers = { cities: true, banners: true, mines: true, rings: true, fixed: true, territory: false },
+  trapFilter = "ALL",
+  viewAngle = "top",
+  allianceName = "NFG",
+}) {
+  const cfg = normalizeConfig(rawConfig || mapRecord?.config);
+  const memberById = toMemberMap(members);
+  const seatedCount = cfg.cities.filter((c) => c.memberId && memberById[c.memberId]).length;
+  const isIso = viewAngle === "iso";
+
+  const W = 1440;
+  const pad = 34;
+  const mapW = W - pad * 2;
+  const aspect = isIso ? (cfg.width + cfg.height) * 0.56 / ((cfg.width + cfg.height) * Math.SQRT1_2) : cfg.height / Math.max(1, cfg.width);
+  const mapH = Math.max(560, Math.min(920, Math.round(mapW * Math.max(0.54, Math.min(0.84, aspect)) + 44)));
+  const headerBottom = 114;
+  const footerH = 66;
+  const H = headerBottom + mapH + footerH;
+
+  const scale = 2;
+  const canvas = document.createElement("canvas");
+  canvas.width = W * scale;
+  canvas.height = H * scale;
+  const ctx = canvas.getContext("2d");
+  ctx.scale(scale, scale);
+
+  drawBackdrop(ctx, W, H);
+
+  const trapSummary = cfg.traps
+    .map((t) => `${t.label || t.id}${t.time ? ` ${t.time}` : ""}`)
+    .join(" · ");
+  drawHeader(
+    ctx,
+    W,
+    mapRecord?.name || "Bear Trap Hive Map",
+    `${allianceName || "NFG"} · ${seatedCount} seated · ${cfg.width}×${cfg.height} grid${trapSummary ? ` · ${trapSummary}` : ""}`,
+    isIso ? "45° IN-GAME VIEW" : "TOP-DOWN GRID",
+    "#6FCBEA"
+  );
+
+  // Clipped map frame
+  ctx.save();
+  roundRect(ctx, pad, headerBottom, mapW, mapH, 14);
+  ctx.fillStyle = "#07101C";
+  ctx.fill();
+  ctx.clip();
+
+  ctx.save();
+  ctx.translate(pad, headerBottom);
+  const fitVp = computeFitViewport(cfg, mapW, mapH, viewAngle);
+  renderBearCanvas(ctx, {
+    width: mapW,
+    height: mapH,
+    config: cfg,
+    viewport: fitVp,
+    layers,
+    memberById,
+    selected: null,
+    hoverCell: null,
+    ghost: null,
+    trapFilter,
+    viewAngle,
+    clearBackground: false,
+  });
+  ctx.restore();
+  ctx.restore();
+
+  roundRect(ctx, pad, headerBottom, mapW, mapH, 14);
+  ctx.strokeStyle = "rgba(111, 203, 234, 0.34)";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Bottom legend
+  const legendItems = [
+    { color: "#6FCBEA", label: "Ring 1" },
+    { color: "#F0AD4E", label: "Ring 2" },
+    { color: "#B14EFF", label: "Ring 3" },
+    { color: "#657C94", label: "Ring 4" },
+    { color: "#C084FC", label: "HQ (3×3)" },
+    { color: "#F2D44C", label: "Banner" },
+  ];
+  if (layers.territory) {
+    legendItems.push({ color: "rgba(192, 132, 252, 0.72)", label: "Territory (15×15 / 7×7)", soft: true });
+  }
+
+  let lx = pad;
+  const ly = H - 30;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  legendItems.forEach((item) => {
+    ctx.fillStyle = item.soft ? "rgba(168, 85, 247, 0.25)" : item.color;
+    roundRect(ctx, lx, ly - 6, 12, 12, 3);
+    ctx.fill();
+    if (item.soft) {
+      ctx.strokeStyle = item.color;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
+    lx += 18;
+    ctx.fillStyle = "#9FB6CC";
+    ctx.font = "600 12px 'Plus Jakarta Sans', Segoe UI, Arial, sans-serif";
+    ctx.fillText(item.label, lx, ly + 0.5);
+    lx += ctx.measureText(item.label).width + 20;
+  });
+
+  ctx.textAlign = "right";
+  ctx.fillStyle = "#657C94";
+  ctx.font = "500 12px 'Plus Jakarta Sans', Segoe UI, Arial, sans-serif";
+  ctx.fillText(
+    `${trapFilter !== "ALL" ? `Filter: ${trapFilter} · ` : ""}Generated by Alliance Command`,
+    W - pad,
+    ly + 0.5
+  );
+  ctx.textAlign = "left";
+
+  const blob = await canvasToBlob(canvas);
+  const safe = (mapRecord?.name || "bear-map").replace(/[^a-z0-9]+/gi, "-").replace(/^-+|-+$/g, "");
+  return {
+    blob,
+    filename: `${safe || "bear-map"}-${isIso ? "iso" : "top"}.png`,
+  };
+}
+
+export async function exportBearMapPng(opts) {
+  const { blob, filename } = await renderBearMapPngBlob(opts);
+  downloadBlobFile(blob, filename);
 }

@@ -11,6 +11,7 @@ import {
 import { fmtPower, formatTenure, splitRoles, todayStr, usesRoles } from "./formatters.js";
 import { attendedEventIds, breakdownParts, computeReliability, isEventFinal } from "./reliability.js";
 import { formatSeatDisplay, getFoundryMeta, getPairedSub } from "./seats.js";
+import { cityMetrics, formatGameXY, normalizeConfig } from "./bearMap.js";
 
 // Strip illegal XML 1.0 control chars and escape XML entities so Unicode game names never corrupt .xlsx XML.
 export const escapeXml = (s) =>
@@ -728,4 +729,122 @@ export async function exportCustomExcel(assignment, members, growth, labyrinthRa
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Teams");
   XLSX.writeFile(wb, `${(assignment.name || "custom-event").replace(/[^a-z0-9]+/gi, "-")}.xlsx`);
+}
+
+/**
+ * Exports a Bear Map hive layout as a structured 2-sheet Excel workbook (.xlsx).
+ */
+export async function exportBearMapExcel({ mapRecord, config: rawConfig, members, growth, bearProfiles, labyrinthRanks }) {
+  const XLSX = await import("xlsx");
+  const cfg = normalizeConfig(rawConfig || mapRecord?.config);
+  const memberById = Object.fromEntries((members || []).map((m) => [m.id, m]));
+  const growthById = Object.fromEntries((growth || []).map((g) => [g.memberId, g]));
+  const profileById = Object.fromEntries((bearProfiles || []).map((p) => [p.memberId, p]));
+  const trapById = Object.fromEntries(cfg.traps.map((t) => [t.id, t]));
+
+  const coordRows = cfg.cities
+    .map((c) => {
+      const m = c.memberId ? memberById[c.memberId] : null;
+      const metrics = cityMetrics(c, cfg);
+      const trap = trapById[metrics.trapId] || null;
+      const g = c.memberId ? growthById[c.memberId] : null;
+      const bp = c.memberId ? profileById[c.memberId] : null;
+      const lab = c.memberId ? labyrinthRanks?.[c.memberId] : null;
+      const prefText = bp?.primaryTrap
+        ? bp.secondaryTrap
+          ? `${bp.primaryTrap} / ${bp.secondaryTrap}`
+          : bp.primaryTrap
+        : "";
+      return {
+        _trapOrder: metrics.trapId || "ZZZ",
+        _ring: metrics.ring,
+        _march: metrics.marchSec,
+        _name: m ? m.name : "ZZZ Empty",
+        Player: m ? (m.status === "left" ? `${m.name} (LEFT)` : m.name) : "(Empty Slot)",
+        Rank: m?.rank || "",
+        Trap: trap?.label || metrics.trapId || "",
+        "Trap Time": trap?.time || "",
+        Ring: `R${metrics.ring}`,
+        "March (s)": metrics.marchSec,
+        Coords: formatGameXY(c.x, c.y, cfg),
+        Pinned: c.locked ? "Yes" : "No",
+        "Trap Pref": prefText,
+        "Bear Rally Score": bp?.rallyScore ? fmtPower(bp.rallyScore) : "",
+        "Labyrinth Rank": lab ? `#${lab.rank}` : "",
+        Power: g?.power ? fmtPower(g.power) : "",
+      };
+    })
+    .sort(
+      (a, b) =>
+        a._trapOrder.localeCompare(b._trapOrder) ||
+        a._ring - b._ring ||
+        a._march - b._march ||
+        a._name.localeCompare(b._name)
+    )
+    .map(({ _trapOrder, _ring, _march, _name, ...row }) => row);
+
+  const seatedTotal = cfg.cities.filter((c) => c.memberId && memberById[c.memberId]).length;
+  const vacantTotal = cfg.cities.filter((c) => c.memberId && memberById[c.memberId]?.status === "left").length;
+
+  const trapRows = cfg.traps.map((t) => {
+    const trapCities = cfg.cities.filter((c) => cityMetrics(c, cfg).trapId === t.id && c.memberId);
+    const ring1 = trapCities.filter((c) => cityMetrics(c, cfg).ring === 1).length;
+    return {
+      "Trap ID": t.id,
+      Label: t.label || t.id,
+      Alliance: t.alliance || "NFG",
+      "UTC Time": t.time || "",
+      Coords: formatGameXY(t.x, t.y, cfg),
+      "Seated Cities": trapCities.length,
+      "Ring 1 Cities": ring1,
+    };
+  });
+
+  const summaryAoa = [
+    [mapRecord?.name || "Bear Map", mapRecord?.date || ""],
+    [],
+    ["Grid Size", `${cfg.width} × ${cfg.height}`],
+    ["Alliance HQs", cfg.hqs.length],
+    ["Banners", cfg.banners.length],
+    ["Total City Slots", cfg.cities.length],
+    ["Seated Members", seatedTotal],
+    ["Vacant (Left)", vacantTotal],
+    [],
+    ["Trap ID", "Label", "Alliance", "UTC Time", "Coords", "Seated Cities", "Ring 1 Cities"],
+    ...trapRows.map((r) => [
+      r["Trap ID"],
+      r.Label,
+      r.Alliance,
+      r["UTC Time"],
+      r.Coords,
+      r["Seated Cities"],
+      r["Ring 1 Cities"],
+    ]),
+  ];
+
+  const wb = XLSX.utils.book_new();
+  const wsCoords = XLSX.utils.json_to_sheet(coordRows);
+  wsCoords["!cols"] = [
+    { wch: 22 },
+    { wch: 8 },
+    { wch: 10 },
+    { wch: 12 },
+    { wch: 7 },
+    { wch: 10 },
+    { wch: 14 },
+    { wch: 8 },
+    { wch: 16 },
+    { wch: 16 },
+    { wch: 15 },
+    { wch: 12 },
+  ];
+  wsCoords["!autofilter"] = { ref: `A1:L${Math.max(1, coordRows.length + 1)}` };
+  XLSX.utils.book_append_sheet(wb, wsCoords, "Hive Coordinates");
+
+  const wsSummary = XLSX.utils.aoa_to_sheet(summaryAoa);
+  wsSummary["!cols"] = [{ wch: 18 }, { wch: 14 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 14 }, { wch: 14 }];
+  XLSX.utils.book_append_sheet(wb, wsSummary, "Traps & Summary");
+
+  const safeName = (mapRecord?.name || "bear-map").replace(/[^a-z0-9]+/gi, "-").replace(/^-+|-+$/g, "");
+  XLSX.writeFile(wb, `${safeName || "bear-map"}-coordinates.xlsx`);
 }

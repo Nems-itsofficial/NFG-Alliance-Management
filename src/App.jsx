@@ -45,6 +45,7 @@ import { exportCanyonPng, exportFoundryPng } from "./lib/pngExports.js";
 
 import { BottomNav, Sidebar } from "./components/common/Navigation.jsx";
 import { MemberDrawer } from "./components/common/MemberDrawer.jsx";
+import { DiscordPushModal } from "./components/common/DiscordPushModal.jsx";
 import { QuickSearchModal } from "./components/common/QuickSearchModal.jsx";
 import { ToastStack } from "./components/common/UI.jsx";
 import { Dashboard } from "./components/dashboard/Dashboard.jsx";
@@ -67,6 +68,7 @@ export default function App() {
     inactivityDays: 10,
     leaverRetentionDays: 90,
     rankLabels: {},
+    discordWebhooks: [],
   });
   const [members, setMembers] = useState([]);
   const [growth, setGrowth] = useState([]);
@@ -82,6 +84,8 @@ export default function App() {
   const bearFetchInFlightRef = useRef(false);
 
   const [showConfig, setShowConfig] = useState(false);
+  const [configSection, setConfigSection] = useState("general");
+  const [discordPushPayload, setDiscordPushPayload] = useState(null);
   const [memberModal, setMemberModal] = useState(null);
   const [showAddMember, setShowAddMember] = useState(false);
   const [showLogGrowth, setShowLogGrowth] = useState(false);
@@ -312,6 +316,7 @@ export default function App() {
           inactivity_days: next.inactivityDays,
           leaver_retention_days: next.leaverRetentionDays,
           rank_labels: next.rankLabels || {},
+          discord_webhooks: Array.isArray(next.discordWebhooks) ? next.discordWebhooks : [],
         })
         .eq("id", 1);
       if (error) {
@@ -1255,8 +1260,10 @@ export default function App() {
                   customAssignments={customAssignments}
                   events={events}
                   participation={participation}
+                  allianceName={config.allianceName}
                   onAddSignUp={(evId, mId) => toggleSignUp(evId, mId, true)}
                   onCopyDiscord={copyDiscordText}
+                  onSendDiscord={setDiscordPushPayload}
                   openRequest={openPlanRequest}
                   onOpenRequestHandled={() => setOpenPlanRequest(null)}
                   members={members}
@@ -1292,10 +1299,12 @@ export default function App() {
                     loading={bearLoading || bearMaps === null}
                     members={members}
                     growth={growth}
+                    allianceName={config.allianceName}
                     onCreateMap={createBearMap}
                     onSaveMap={saveBearMap}
                     onDeleteMap={deleteBearMap}
                     onSaveProfiles={saveBearProfiles}
+                    onSendDiscord={setDiscordPushPayload}
                     notify={notify}
                   />
                 </Suspense>
@@ -1309,14 +1318,30 @@ export default function App() {
           {showConfig && (
             <ConfigModal
               config={config}
-              onClose={() => setShowConfig(false)}
+              initialSection={configSection}
+              onClose={() => {
+                setShowConfig(false);
+                setConfigSection("general");
+              }}
               onSave={saveConfig}
               onExportExcel={exportExcel}
               onExportSummary={exportSummary}
               onExportBackup={exportBackup}
               onImportBackup={importBackup}
+              onSendDiscord={setDiscordPushPayload}
             />
           )}
+          <DiscordPushModal
+            payload={discordPushPayload}
+            webhooks={config.discordWebhooks || []}
+            allianceName={config.allianceName}
+            onOpenSettings={() => {
+              setConfigSection("discord");
+              setShowConfig(true);
+            }}
+            onClose={() => setDiscordPushPayload(null)}
+            notify={notify}
+          />
           {(showAddMember || memberModal) && (
             <MemberModal
               member={memberModal}

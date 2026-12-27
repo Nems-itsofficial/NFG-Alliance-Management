@@ -2,12 +2,15 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "r
 import {
   ArrowDown,
   ArrowUp,
+  Compass,
   Copy,
+  Download,
   Edit3,
   Eraser,
   Eye,
   Flag,
   Home,
+  Image as ImageIcon,
   Layers,
   Lock,
   Map as MapIcon,
@@ -21,6 +24,7 @@ import {
   Save,
   Scan,
   Search,
+  Send,
   Shield,
   Sliders,
   Sparkles,
@@ -55,7 +59,9 @@ import {
   parseBearScore,
   tileKey,
 } from "../../lib/bearMap.js";
-import { clampViewport, computeFitViewport, renderBearCanvas, screenToGrid } from "../../lib/bearCanvas.js";
+import { clampViewport, computeFitViewport, gridToScreen, renderBearCanvas, screenToGrid } from "../../lib/bearCanvas.js";
+import { exportBearMapPng, renderBearMapPngBlob } from "../../lib/pngExports.js";
+import { exportBearMapExcel } from "../../lib/excelExports.js";
 import { fmtDate, fmtPower, matchesSearch, todayStr, uid } from "../../lib/formatters.js";
 import { LabyrinthContext } from "../../context/AppContexts.jsx";
 import { EmptyState, Modal } from "../common/UI.jsx";
@@ -443,11 +449,13 @@ function BearMapEditor({
   members,
   growth,
   bearProfiles,
+  allianceName = "NFG",
   initialEdit = false,
   onBack,
   onSave,
   onDelete,
   onOpenProfiles,
+  onSendDiscord,
   notify,
 }) {
   const labyrinthRanks = useContext(LabyrinthContext);
@@ -460,7 +468,8 @@ function BearMapEditor({
 
   const [tool, setTool] = useState("select"); // select | city | trap | banner | hq | mine | terrain | border | eraser
   const [mineKind, setMineKind] = useState("iron");
-  const [layers, setLayers] = useState({ cities: true, banners: true, mines: true, rings: true, fixed: true });
+  const [layers, setLayers] = useState({ cities: true, banners: true, mines: true, rings: true, fixed: true, territory: false });
+  const [viewAngle, setViewAngle] = useState("top"); // top | iso
   const [trapFilter, setTrapFilter] = useState("ALL");
   const [selected, setSelected] = useState(null); // { type, id }
   const [placingMemberId, setPlacingMemberId] = useState("");
@@ -569,6 +578,8 @@ function BearMapEditor({
   selectedRef.current = selected;
   const trapFilterRef = useRef(trapFilter);
   trapFilterRef.current = trapFilter;
+  const viewAngleRef = useRef(viewAngle);
+  viewAngleRef.current = viewAngle;
   const isEditingRef = useRef(isEditing);
   isEditingRef.current = isEditing;
   const toolRef = useRef(tool);
@@ -611,6 +622,7 @@ function BearMapEditor({
       hoverCell: hover,
       ghost,
       trapFilter: trapFilterRef.current,
+      viewAngle: viewAngleRef.current,
     });
   }, []);
 
@@ -634,11 +646,25 @@ function BearMapEditor({
   const applyViewport = useCallback(
     (next) => {
       const size = canvasSizeRef.current;
-      viewportRef.current = size.w > 0 && size.h > 0 ? clampViewport(next, configRef.current, size.w, size.h) : next;
+      viewportRef.current =
+        size.w > 0 && size.h > 0
+          ? clampViewport(next, configRef.current, size.w, size.h, viewAngleRef.current)
+          : next;
       scheduleRender();
     },
     [scheduleRender]
   );
+
+  const toggleViewAngle = () => {
+    const next = viewAngle === "top" ? "iso" : "top";
+    setViewAngle(next);
+    viewAngleRef.current = next;
+    const size = canvasSizeRef.current;
+    if (size.w > 0 && size.h > 0) {
+      viewportRef.current = computeFitViewport(configRef.current, size.w, size.h, next);
+      scheduleRender();
+    }
+  };
 
   // Warn before closing tab with unsaved Bear Map changes
   useEffect(() => {
@@ -714,10 +740,10 @@ function BearMapEditor({
       setCanvasSize({ w, h });
       const fitKey = `${isEditing ? "edit" : "view"}:${isFullscreen ? "fs" : "win"}`;
       if (lastFittedKeyRef.current !== fitKey) {
-        viewportRef.current = computeFitViewport(configRef.current, w, h);
+        viewportRef.current = computeFitViewport(configRef.current, w, h, viewAngleRef.current);
         lastFittedKeyRef.current = fitKey;
       } else {
-        viewportRef.current = clampViewport(viewportRef.current, configRef.current, w, h);
+        viewportRef.current = clampViewport(viewportRef.current, configRef.current, w, h, viewAngleRef.current);
       }
       scheduleRender();
     };
@@ -733,7 +759,7 @@ function BearMapEditor({
   // Re-draw canvas whenever React-owned visual state changes (never triggered by pan/zoom/hover!)
   useEffect(() => {
     scheduleRender();
-  }, [canvasSize, config, layers, memberById, selected, trapFilter, isEditing, tool, scheduleRender]);
+  }, [canvasSize, config, layers, viewAngle, memberById, selected, trapFilter, isEditing, tool, scheduleRender]);
 
   // Native non-passive wheel listener: proportional exponential cursor-anchored zoom that NEVER scrolls Edge
   useEffect(() => {
@@ -784,7 +810,7 @@ function BearMapEditor({
     commitConfig(next);
     const size = canvasSizeRef.current;
     if (size.w > 0 && size.h > 0) {
-      viewportRef.current = computeFitViewport(next, size.w, size.h);
+      viewportRef.current = computeFitViewport(next, size.w, size.h, viewAngleRef.current);
       scheduleRender();
     }
     notify(`Expanded grid ${dir} (+4 tiles) to ${next.width}×${next.height}. Coordinates stayed calibrated.`, "ok");
@@ -907,7 +933,7 @@ function BearMapEditor({
       return;
     }
 
-    const { gx, gy } = screenToGrid(sx, sy, v);
+    const { gx, gy } = screenToGrid(sx, sy, v, viewAngleRef.current);
 
     // View Mode: pan freely + tap/click any city to inspect (zero accidental drags or edits)
     if (!isEditing) {
@@ -997,7 +1023,7 @@ function BearMapEditor({
       return;
     }
 
-    const { gx, gy } = screenToGrid(sx, sy, viewportRef.current);
+    const { gx, gy } = screenToGrid(sx, sy, viewportRef.current, viewAngleRef.current);
     const cfg = configRef.current;
     const nextHover = gx >= 0 && gy >= 0 && gx < cfg.width && gy < cfg.height ? { gx, gy } : null;
     const prevHover = hoverCellRef.current;
@@ -1045,7 +1071,7 @@ function BearMapEditor({
     if (d.mode !== "move" || !d.moved) return;
 
     const { sx, sy } = getPointerCoords(e);
-    const { gx, gy } = screenToGrid(sx, sy, viewportRef.current);
+    const { gx, gy } = screenToGrid(sx, sy, viewportRef.current, viewAngleRef.current);
     const hit = d.hit;
 
     if (hit.type === "city") {
@@ -1108,7 +1134,7 @@ function BearMapEditor({
   const fitView = () => {
     const size = canvasSizeRef.current;
     if (size.w <= 0 || size.h <= 0) return;
-    viewportRef.current = computeFitViewport(configRef.current, size.w, size.h);
+    viewportRef.current = computeFitViewport(configRef.current, size.w, size.h, viewAngleRef.current);
     scheduleRender();
   };
 
@@ -1118,10 +1144,11 @@ function BearMapEditor({
     if (isEditing) setPanelTab("inspector");
     const size = canvasSizeRef.current;
     const nextTS = Math.max(viewportRef.current.tileSize, 26);
+    const originCenter = gridToScreen(city.x + 1, city.y + 1, { tileSize: nextTS, offsetX: 0, offsetY: 0 }, viewAngleRef.current);
     applyViewport({
       tileSize: nextTS,
-      offsetX: Math.round(size.w / 2 - (city.x + 1) * nextTS),
-      offsetY: Math.round(size.h / 2 - (city.y + 1) * nextTS),
+      offsetX: Math.round(size.w / 2 - originCenter.sx),
+      offsetY: Math.round(size.h / 2 - originCenter.sy),
     });
   };
 
@@ -1201,6 +1228,39 @@ function BearMapEditor({
     onBack();
   };
 
+  const handleExportPng = async () => {
+    try {
+      await exportBearMapPng({ mapRecord, config, members, layers, trapFilter, viewAngle, allianceName });
+      notify(`Bear Map PNG downloaded (${viewAngle === "iso" ? "45° view" : "top-down"}).`, "ok");
+    } catch (err) {
+      notify(`Couldn't export Bear Map PNG: ${err?.message || "unknown error"}`, "error");
+    }
+  };
+
+  const handleExportExcel = async () => {
+    try {
+      await exportBearMapExcel({ mapRecord, config, members, growth, bearProfiles, labyrinthRanks });
+      notify("Bear Map Excel coordinate sheet downloaded.", "ok");
+    } catch (err) {
+      notify(`Couldn't export Excel: ${err?.message || "unknown error"}`, "error");
+    }
+  };
+
+  const handlePushDiscord = () => {
+    const trapSummary = config.traps
+      .map((t) => `**${t.label || t.id}**${t.time ? ` (${t.time})` : ""}`)
+      .join(" · ");
+    onSendDiscord?.({
+      title: mapRecord.name,
+      category: "bear",
+      hasImage: true,
+      defaultMode: "image",
+      defaultCaption: `🐻 **${mapRecord.name}**${trapSummary ? ` — ${trapSummary}` : ""}\n${seatedIds.size} members seated · ${viewAngle === "iso" ? "45° in-game angle" : "top-down grid"}`,
+      defaultText: `🐻 **${mapRecord.name}**${trapSummary ? ` — ${trapSummary}` : ""}\n${seatedIds.size} members seated`,
+      buildPngBlob: () => renderBearMapPngBlob({ mapRecord, config, members, layers, trapFilter, viewAngle, allianceName }),
+    });
+  };
+
   const handleDeleteCurrentMap = () => {
     if (window.confirm(`Delete Bear Map "${mapRecord.name}"? Your Roster and Trap Preferences stay safe.`)) {
       onDelete(mapRecord.id);
@@ -1268,6 +1328,37 @@ function BearMapEditor({
                 </option>
               ))}
             </select>
+            <button
+              type="button"
+              className={`wsc-chip ${viewAngle === "iso" ? "active" : ""}`}
+              onClick={toggleViewAngle}
+              title="Toggle between Top-Down Grid and 45° In-Game Diamond View"
+            >
+              <Compass size={12} /> 45° View
+            </button>
+            <button
+              type="button"
+              className={`wsc-chip ${layers.territory ? "active" : ""}`}
+              onClick={() => setLayers((l) => ({ ...l, territory: !l.territory }))}
+              title="Show 15×15 HQ and 7×7 Banner territory coverage"
+            >
+              <Shield size={12} /> Territory
+            </button>
+            <button type="button" className="wsc-btn wsc-btn-sm" onClick={handleExportPng} title="Export high-DPI PNG graphic">
+              <ImageIcon size={13} /> PNG
+            </button>
+            <button type="button" className="wsc-btn wsc-btn-sm" onClick={handleExportExcel} title="Export Excel coordinate sheet (.xlsx)">
+              <Download size={13} /> Excel
+            </button>
+            <button
+              type="button"
+              className="wsc-btn wsc-btn-sm"
+              style={{ borderColor: "var(--frost-border)", color: "var(--frost)" }}
+              onClick={handlePushDiscord}
+              title="Send Bear Map graphic directly to Discord"
+            >
+              <Send size={13} /> Discord
+            </button>
             {dirty && (
               <button className="wsc-btn wsc-btn-sm wsc-btn-primary" onClick={handleSave} disabled={saving}>
                 <Save size={13} /> {saving ? "Saving…" : "Save"}
@@ -1442,11 +1533,21 @@ function BearMapEditor({
             </div>
 
             <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className={`wsc-chip ${viewAngle === "iso" ? "active" : ""}`}
+                style={{ padding: "4px 8px", fontSize: 11 }}
+                onClick={toggleViewAngle}
+                title="Toggle 45° in-game view"
+              >
+                <Compass size={11} /> 45° View
+              </button>
               {[
                 ["cities", "Cities"],
                 ["banners", "Banners"],
                 ["mines", "Mines"],
                 ["rings", "Rings"],
+                ["territory", "Territory"],
               ].map(([key, label]) => (
                 <button
                   key={key}
@@ -2062,10 +2163,12 @@ export default function BearMapTab({
   loading,
   members,
   growth,
+  allianceName = "NFG",
   onCreateMap,
   onSaveMap,
   onDeleteMap,
   onSaveProfiles,
+  onSendDiscord,
   notify,
 }) {
   const [openMapId, setOpenMapId] = useState(null);
@@ -2093,6 +2196,7 @@ export default function BearMapTab({
           members={members}
           growth={growth}
           bearProfiles={bearProfiles}
+          allianceName={allianceName}
           initialEdit={openInEdit}
           onBack={() => {
             setOpenMapId(null);
@@ -2104,6 +2208,7 @@ export default function BearMapTab({
             setOpenMapId(null);
           }}
           onOpenProfiles={() => setShowProfiles(true)}
+          onSendDiscord={onSendDiscord}
           notify={notify}
         />
       ) : (

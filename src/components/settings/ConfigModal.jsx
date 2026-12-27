@@ -1,28 +1,89 @@
 import { useRef, useState } from "react";
-import { Database, Download, Save, Settings, Shield, Upload } from "lucide-react";
+import { Database, Download, Plus, Save, Send, Settings, Shield, Trash2, Upload } from "lucide-react";
 import { RANKS_DESC } from "../../lib/constants.js";
+import {
+  DISCORD_CHANNEL_CATEGORIES,
+  isValidDiscordWebhookUrl,
+  maskDiscordWebhookUrl,
+  pushToDiscord,
+} from "../../lib/discordPush.js";
+import { uid } from "../../lib/formatters.js";
 import { Modal, RankBadge } from "../common/UI.jsx";
 
 export function ConfigModal({
   config,
+  initialSection = "general",
   onClose,
   onSave,
   onExportExcel,
   onExportSummary,
   onExportBackup,
   onImportBackup,
+  onSendDiscord,
 }) {
-  const [section, setSection] = useState("general");
+  const [section, setSection] = useState(initialSection);
   const [name, setName] = useState(config.allianceName || "");
   const [leader, setLeader] = useState(config.leaderName || "");
   const [retention, setRetention] = useState(config.leaverRetentionDays ?? 90);
   const [rankLabels, setRankLabels] = useState({ ...(config.rankLabels || {}) });
+  const [discordWebhooks, setDiscordWebhooks] = useState(
+    Array.isArray(config.discordWebhooks) ? config.discordWebhooks : []
+  );
+  const [newHookName, setNewHookName] = useState("");
+  const [newHookUrl, setNewHookUrl] = useState("");
+  const [newHookCat, setNewHookCat] = useState("general");
+  const [hookStatus, setHookStatus] = useState("");
+  const [hookErr, setHookErr] = useState("");
+  const [testingHookId, setTestingHookId] = useState("");
   const [importMsg, setImportMsg] = useState("");
   const [busyExport, setBusyExport] = useState("");
   const fileRef = useRef(null);
 
   const setRankLabel = (rank, val) => setRankLabels((r) => ({ ...r, [rank]: val }));
   const handleImportClick = () => fileRef.current?.click();
+
+  const addWebhook = () => {
+    setHookErr("");
+    setHookStatus("");
+    const cleanName = newHookName.trim().replace(/^#/, "");
+    const cleanUrl = newHookUrl.trim();
+    if (!cleanName) {
+      setHookErr("Enter a channel name (e.g. foundry-lineups).");
+      return;
+    }
+    if (!isValidDiscordWebhookUrl(cleanUrl)) {
+      setHookErr("Paste a valid Discord Webhook URL (https://discord.com/api/webhooks/…).");
+      return;
+    }
+    setDiscordWebhooks((prev) => [...prev, { id: uid(), name: cleanName, url: cleanUrl, defaultFor: newHookCat }]);
+    setNewHookName("");
+    setNewHookUrl("");
+    setNewHookCat("general");
+    setHookStatus(`Added #${cleanName}. Click "Save settings" below to persist.`);
+  };
+
+  const removeWebhook = (id) => {
+    setDiscordWebhooks((prev) => prev.filter((w) => w.id !== id));
+    setHookStatus("Channel removed. Click \"Save settings\" below to persist.");
+  };
+
+  const testWebhook = async (ch) => {
+    setHookErr("");
+    setHookStatus("");
+    setTestingHookId(ch.id);
+    try {
+      await pushToDiscord({
+        testUrl: ch.url,
+        username: `${name || "NFG"} Alliance Command`,
+        content: `✅ Alliance Command connected to **#${ch.name}**!`,
+      });
+      setHookStatus(`Test message sent to #${ch.name}!`);
+    } catch (err) {
+      setHookErr(`Test failed for #${ch.name}: ${err?.message || "unknown error"}`);
+    } finally {
+      setTestingHookId("");
+    }
+  };
 
   const handleFileChange = async (e) => {
     const file = e.target.files?.[0];
@@ -74,6 +135,14 @@ export function ConfigModal({
           onClick={() => setSection("ranks")}
         >
           <Shield size={13} /> Ranks
+        </button>
+        <button
+          type="button"
+          className={`wsc-tab ${section === "discord" ? "active" : ""}`}
+          style={{ flex: 1, justifyContent: "center" }}
+          onClick={() => setSection("discord")}
+        >
+          <Send size={13} /> Discord
         </button>
         <button
           type="button"
@@ -139,6 +208,121 @@ export function ConfigModal({
               />
             </div>
           ))}
+        </div>
+      )}
+
+      {section === "discord" && (
+        <div>
+          <div style={{ fontSize: 12, color: "var(--steel-dim)", marginBottom: 12, lineHeight: 1.45 }}>
+            In Discord: <strong style={{ color: "var(--steel)" }}>Channel Settings → Integrations → Webhooks → New Webhook → Copy URL</strong>.
+            Messages are relayed securely through your Supabase Edge Function so officers can push plans &amp; PNGs in one click.
+          </div>
+
+          {discordWebhooks.length > 0 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 7, marginBottom: 14 }}>
+              {discordWebhooks.map((ch) => (
+                <div
+                  key={ch.id}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 8,
+                    background: "var(--surface-sub)",
+                    border: "1px solid var(--border-soft)",
+                    borderRadius: 9,
+                    padding: "8px 10px",
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
+                      <strong style={{ fontSize: 13, color: "var(--white)" }}>#{ch.name}</strong>
+                      <span
+                        style={{
+                          fontSize: 10.5,
+                          fontFamily: "var(--font-mono)",
+                          color: "var(--frost)",
+                          background: "var(--accent-soft)",
+                          padding: "1px 6px",
+                          borderRadius: 5,
+                        }}
+                      >
+                        {DISCORD_CHANNEL_CATEGORIES.find((c) => c.id === ch.defaultFor)?.label || "General"}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 11, color: "var(--steel-dim)", fontFamily: "var(--font-mono)", marginTop: 2 }}>
+                      {maskDiscordWebhookUrl(ch.url)}
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <button
+                      type="button"
+                      className="wsc-btn wsc-btn-sm"
+                      disabled={testingHookId === ch.id}
+                      onClick={() => testWebhook(ch)}
+                    >
+                      <Send size={11} /> {testingHookId === ch.id ? "Testing…" : "Test"}
+                    </button>
+                    <button
+                      type="button"
+                      className="wsc-btn wsc-btn-sm wsc-btn-danger"
+                      onClick={() => removeWebhook(ch.id)}
+                      aria-label={`Delete #${ch.name}`}
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="wsc-class-block" style={{ marginBottom: 10 }}>
+            <div className="wsc-class-title">Add Discord channel</div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 8 }}>
+              <input
+                className="wsc-input"
+                value={newHookName}
+                onChange={(e) => setNewHookName(e.target.value)}
+                placeholder="Channel name (e.g. foundry-lg1)"
+              />
+              <select className="wsc-select" value={newHookCat} onChange={(e) => setNewHookCat(e.target.value)}>
+                {DISCORD_CHANNEL_CATEGORIES.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    Default for: {c.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <input
+              className="wsc-input"
+              style={{ marginBottom: 8, fontFamily: "var(--font-mono)", fontSize: 12 }}
+              value={newHookUrl}
+              onChange={(e) => setNewHookUrl(e.target.value)}
+              placeholder="https://discord.com/api/webhooks/..."
+            />
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <button type="button" className="wsc-btn wsc-btn-sm" onClick={addWebhook}>
+                <Plus size={12} /> Add channel
+              </button>
+              {discordWebhooks.length > 0 && onSendDiscord && (
+                <button
+                  type="button"
+                  className="wsc-btn wsc-btn-sm"
+                  onClick={() => {
+                    onClose();
+                    onSendDiscord({ title: "Custom Announcement", category: "general", defaultText: "" });
+                  }}
+                >
+                  <Send size={12} /> Send Custom Message
+                </button>
+              )}
+            </div>
+          </div>
+
+          {hookErr && <div style={{ color: "var(--danger)", fontSize: 12, marginTop: 6 }}>{hookErr}</div>}
+          {hookStatus && <div style={{ color: "var(--frost)", fontSize: 12, marginTop: 6 }}>{hookStatus}</div>}
         </div>
       )}
 
@@ -210,6 +394,7 @@ export function ConfigModal({
                 inactivityDays: config.inactivityDays ?? 10,
                 leaverRetentionDays: retention,
                 rankLabels,
+                discordWebhooks,
               })
             }
           >

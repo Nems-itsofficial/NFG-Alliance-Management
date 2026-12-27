@@ -1,5 +1,5 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
-import { CheckSquare, Copy, Download, Eye, EyeOff, Image as ImageIcon, MessageSquare, Plus, RotateCcw, Save, Shield, Sparkles, Trash2, X } from "lucide-react";
+import { CheckSquare, Copy, Download, Eye, EyeOff, Image as ImageIcon, MessageSquare, Plus, RotateCcw, Save, Send, Shield, Sparkles, Trash2, X } from "lucide-react";
 import {
   CANYON_TEAMS,
   FOUNDRY_BUILDINGS,
@@ -24,6 +24,7 @@ import {
   updateFoundryMeta,
 } from "../../lib/seats.js";
 import { formatCanyonDiscord, formatCustomDiscord, formatFoundryDiscord } from "../../lib/discordFormat.js";
+import { renderCanyonPngBlob, renderFoundryPngBlob } from "../../lib/pngExports.js";
 import { LabyrinthContext } from "../../context/AppContexts.jsx";
 import { PoolPanel, SeatPicker } from "../common/SeatPicker.jsx";
 import { EmptyState, Modal } from "../common/UI.jsx";
@@ -180,10 +181,12 @@ function CanyonEditor({
   members,
   growth,
   pool,
+  allianceName,
   onChangeSeats,
   onExport,
   onExportPng,
   onCopyDiscord,
+  onSendDiscord,
   onDelete,
   onBack,
 }) {
@@ -268,6 +271,23 @@ function CanyonEditor({
           >
             <Copy size={13} /> Copy Discord
           </button>
+          <button
+            className="wsc-btn wsc-btn-sm"
+            style={{ borderColor: "var(--frost-border)", color: "var(--frost)" }}
+            onClick={() =>
+              onSendDiscord?.({
+                title: assignment.name || "Canyon Clash",
+                category: "canyon",
+                hasImage: true,
+                defaultMode: "both",
+                defaultText: formatCanyonDiscord(assignment, members),
+                buildPngBlob: () => renderCanyonPngBlob(assignment, members, allianceName),
+              })
+            }
+            title="Push graphic and/or lineup directly to a connected Discord channel"
+          >
+            <Send size={13} /> Send to Discord
+          </button>
           <button className="wsc-btn wsc-btn-sm" onClick={onExportPng} title="Download a high-res PNG lineup graphic for Discord">
             <ImageIcon size={13} /> Export PNG
           </button>
@@ -342,10 +362,12 @@ function FoundryEditor({
   members,
   growth,
   pool,
+  allianceName,
   onChangeSeats,
   onExport,
   onExportPng,
   onCopyDiscord,
+  onSendDiscord,
   onDelete,
   onBack,
 }) {
@@ -505,6 +527,23 @@ function FoundryEditor({
             onClick={() => onCopyDiscord(formatFoundryDiscord(assignment, members))}
           >
             <Copy size={13} /> Copy Discord
+          </button>
+          <button
+            className="wsc-btn wsc-btn-sm"
+            style={{ borderColor: "var(--frost-border)", color: "var(--frost)" }}
+            onClick={() =>
+              onSendDiscord?.({
+                title: assignment.name || `Foundry ${assignment.legion || "LG1"}`,
+                category: "foundry",
+                hasImage: true,
+                defaultMode: "both",
+                defaultText: formatFoundryDiscord(assignment, members),
+                buildPngBlob: () => renderFoundryPngBlob(assignment, members, allianceName),
+              })
+            }
+            title="Push graphic and/or lineup directly to a connected Discord channel"
+          >
+            <Send size={13} /> Send to Discord
           </button>
           <button className="wsc-btn wsc-btn-sm" onClick={onExportPng} title="Download a high-res PNG lineup graphic for Discord">
             <ImageIcon size={13} /> Export PNG
@@ -1140,7 +1179,7 @@ function CustomTeamCard({ team, roster, powerByMember, onChange, onRemove }) {
   );
 }
 
-function CustomEditor({ assignment, members, growth, onChangeTeams, onExport, onCopyDiscord, onDelete, onBack }) {
+function CustomEditor({ assignment, members, growth, onChangeTeams, onExport, onCopyDiscord, onSendDiscord, onDelete, onBack }) {
   const roster = members.filter((m) => m.status !== "left");
   const powerByMember = useMemo(() => {
     const map = {};
@@ -1184,6 +1223,21 @@ function CustomEditor({ assignment, members, growth, onChangeTeams, onExport, on
           >
             <Copy size={13} /> Copy Discord
           </button>
+          <button
+            className="wsc-btn wsc-btn-sm"
+            style={{ borderColor: "var(--frost-border)", color: "var(--frost)" }}
+            onClick={() =>
+              onSendDiscord?.({
+                title: assignment.name || "Custom Battle Plan",
+                category: "custom",
+                hasImage: false,
+                defaultText: formatCustomDiscord(assignment, members),
+              })
+            }
+            title="Push this plan directly to a connected Discord channel"
+          >
+            <Send size={13} /> Send to Discord
+          </button>
           <button className="wsc-btn wsc-btn-sm wsc-btn-danger" onClick={onDelete}>
             <Trash2 size={12} /> Delete
           </button>
@@ -1223,8 +1277,10 @@ export function AssignmentsTab({
   growth,
   events,
   participation,
+  allianceName = "NFG",
   onAddSignUp,
   onCopyDiscord,
+  onSendDiscord,
   openRequest,
   onOpenRequestHandled,
   onCreateCanyon,
@@ -1301,10 +1357,12 @@ export function AssignmentsTab({
         members={members}
         growth={growth}
         pool={poolFor("canyon", openCanyon)}
+        allianceName={allianceName}
         onChangeSeats={(seats) => onChangeCanyonSeats(openCanyon.id, seats)}
         onExport={() => onExportCanyon(openCanyon)}
         onExportPng={() => onExportCanyonPng(openCanyon)}
         onCopyDiscord={onCopyDiscord}
+        onSendDiscord={onSendDiscord}
         onDelete={() => confirmDeleteOne("canyon", openCanyon)}
         onBack={() => setOpenCanyonId(null)}
       />
@@ -1317,10 +1375,12 @@ export function AssignmentsTab({
         members={members}
         growth={growth}
         pool={poolFor("foundry", openFoundry)}
+        allianceName={allianceName}
         onChangeSeats={(seats) => onChangeFoundrySeats(openFoundry.id, seats)}
         onExport={() => onExportFoundry(openFoundry)}
         onExportPng={() => onExportFoundryPng(openFoundry)}
         onCopyDiscord={onCopyDiscord}
+        onSendDiscord={onSendDiscord}
         onDelete={() => confirmDeleteOne("foundry", openFoundry)}
         onBack={() => setOpenFoundryId(null)}
       />
@@ -1335,6 +1395,7 @@ export function AssignmentsTab({
         onChangeTeams={(teams) => onChangeCustomTeams(openCustom.id, teams)}
         onExport={() => onExportCustom(openCustom)}
         onCopyDiscord={onCopyDiscord}
+        onSendDiscord={onSendDiscord}
         onDelete={() => confirmDeleteOne("custom", openCustom)}
         onBack={() => setOpenCustomId(null)}
       />

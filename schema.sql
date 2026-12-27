@@ -12,6 +12,7 @@ create table if not exists settings (
   inactivity_days int default 10,
   leaver_retention_days int default 90,
   rank_labels jsonb default '{}'::jsonb,
+  discord_webhooks jsonb not null default '[]'::jsonb,
   constraint settings_singleton check (id = 1)
 );
 insert into settings (id) values (1) on conflict (id) do nothing;
