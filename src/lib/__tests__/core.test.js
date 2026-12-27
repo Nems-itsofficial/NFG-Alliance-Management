@@ -21,9 +21,12 @@ import {
   countPrimarySeats,
   formatSeatDisplay,
   foundryPhasesByMember,
+  getBuildingComments,
+  getFoundryMeta,
   getPairedSub,
   remapSeats,
   setPairedSub,
+  updateFoundryMeta,
 } from "../seats.js";
 import { formatCanyonDiscord, formatFoundryDiscord } from "../discordFormat.js";
 import {
@@ -404,6 +407,80 @@ describe("excel XML sanitization & OOXML template visual integrity", () => {
         expect(ws[`${col}${r}`]?.v).toBe(origWs[`${col}${r}`]?.v);
       }
     }
+  });
+
+  it("supports Foundry _meta comments, heroes & formations cleanly across helpers, Discord & Excel", async () => {
+    const base = { proto1: ["m1"] };
+    const defaults = getFoundryMeta(base);
+    expect(defaults.rallyRatio).toBe("50/10/40");
+    expect(defaults.garrisonRatio).toBe("50/15/35");
+    expect(defaults.rallyLead).toBe("Hervor/Karol/Rufus");
+    expect(defaults.rallyJoiners).toEqual(["Bradley", "Hendrick", "Blachett", "Jessi"]);
+
+    const proto1 = FOUNDRY_BUILDINGS.find((b) => b.key === "proto1");
+    expect(getBuildingComments(base, proto1).captain).toBe("Tp here and first march.");
+    expect(getBuildingComments(base, proto1).customized).toBe(false);
+
+    const updated = updateFoundryMeta(base, {
+      rallyRatio: "60/20/20",
+      garrisonRatio: "50/20/30",
+      rallyLead: "Hector/Reina/Gwen",
+      rallyJoiners: ["Jasser", "Seo-yoon", "Jessi", "Patrick"],
+      garrisonLead: "Wu Ming/Sonya/Gordon",
+      garrisonJoiners: ["Sergey", "Patrick", "Gatot", "Blachett"],
+      generalNotice: "Be in Discord 15 min early.",
+      comments: {
+        proto1: { captain: "Hold East gate!", team: "- Bring 2nd march" },
+      },
+    });
+
+    // _meta must never pollute seated member IDs and must survive remapSeats
+    expect([...allSeatedMemberIds(updated)]).toEqual(["m1"]);
+    const remapped = remapSeats(updated, { m1: "newM1" });
+    expect(remapped.proto1).toEqual(["newM1"]);
+    expect(remapped._meta.rallyRatio).toBe("60/20/20");
+
+    expect(getBuildingComments(updated, proto1)).toMatchObject({
+      captain: "Hold East gate!",
+      team: "- Bring 2nd march",
+      customized: true,
+    });
+
+    // Discord format reflects custom comments, ratios, heroes, and notice
+    const discord = formatFoundryDiscord(
+      { name: "Foundry LG2", date: "2026-12-27", legion: "LG2", seats: updated },
+      [{ id: "m1", name: "Borek" }]
+    );
+    expect(discord).toContain("Hold East gate!");
+    expect(discord).toContain("60/20/20");
+    expect(discord).toContain("Hector/Reina/Gwen");
+    expect(discord).toContain("Jasser, Seo-yoon, Jessi, Patrick");
+    expect(discord).toContain("Be in Discord 15 min early.");
+
+    // Verify Excel cells D2, D3, D47, B48:C49, B52..C58 inject cleanly with exact row parity
+    const zip = await JSZip.loadAsync(fs.readFileSync("public/templates/Foundry_Template.xlsx"));
+    const origXml = await zip.file("xl/worksheets/sheet1.xml").async("string");
+    const origRows = (origXml.match(/<row\b/g) || []).length;
+    let xml = injectTemplateCell(origXml, "D2", "Hold East gate!");
+    xml = injectTemplateCell(xml, "D3", "- Bring 2nd march");
+    xml = injectTemplateCell(xml, "D47", "Be in Discord 15 min early.");
+    xml = injectTemplateCell(xml, "B48", "RALLY = 60/20/20");
+    xml = injectTemplateCell(xml, "C48", "GARRISON = 50/20/30");
+    xml = injectTemplateCell(xml, "B49", "Hector/Reina/Gwen");
+    xml = injectTemplateCell(xml, "B52", "Jasser");
+    xml = injectTemplateCell(xml, "C58", "Blachett");
+    expect((xml.match(/<row\b/g) || []).length).toBe(origRows);
+    zip.file("xl/worksheets/sheet1.xml", xml);
+    const outBuf = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
+    const ws = XLSX.read(outBuf, { type: "buffer" }).Sheets.Foundry;
+    expect(ws["D2"].v).toBe("Hold East gate!");
+    expect(ws["D3"].v).toBe("- Bring 2nd march");
+    expect(ws["D47"].v).toBe("Be in Discord 15 min early.");
+    expect(ws["B48"].v).toBe("RALLY = 60/20/20");
+    expect(ws["C48"].v).toBe("GARRISON = 50/20/30");
+    expect(ws["B49"].v).toBe("Hector/Reina/Gwen");
+    expect(ws["B52"].v).toBe("Jasser");
+    expect(ws["C58"].v).toBe("Blachett");
   });
 });
 

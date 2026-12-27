@@ -1,6 +1,13 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
-import { CheckSquare, Copy, Download, Image as ImageIcon, Plus, Save, Sparkles, Trash2, X } from "lucide-react";
-import { CANYON_TEAMS, FOUNDRY_BUILDINGS, FOUNDRY_PHASES } from "../../lib/constants.js";
+import { CheckSquare, Copy, Download, Image as ImageIcon, MessageSquare, Plus, RotateCcw, Save, Shield, Sparkles, Trash2, X } from "lucide-react";
+import {
+  CANYON_TEAMS,
+  FOUNDRY_BUILDINGS,
+  FOUNDRY_DEFAULT_META,
+  FOUNDRY_HERO_SUGGESTIONS,
+  FOUNDRY_PHASES,
+  FOUNDRY_RATIO_PRESETS,
+} from "../../lib/constants.js";
 import { detectLegion, fmtDate, matchesSearch, planTypeOf, todayStr, uid } from "../../lib/formatters.js";
 import {
   allSeatedMemberIds,
@@ -8,8 +15,11 @@ import {
   countPairedSubs,
   countPrimarySeats,
   foundryPhasesByMember,
+  getBuildingComments,
+  getFoundryMeta,
   getPairedSub,
   setPairedSub,
+  updateFoundryMeta,
 } from "../../lib/seats.js";
 import { formatCanyonDiscord, formatCustomDiscord, formatFoundryDiscord } from "../../lib/discordFormat.js";
 import { LabyrinthContext } from "../../context/AppContexts.jsx";
@@ -328,6 +338,7 @@ function FoundryEditor({
   onBack,
 }) {
   const [showAll, setShowAll] = useState(false);
+  const [openComments, setOpenComments] = useState({});
   const roster = members.filter((m) => m.status !== "left");
   const powerByMember = useMemo(() => {
     const map = {};
@@ -338,6 +349,17 @@ function FoundryEditor({
   }, [growth]);
 
   const seats = assignment.seats || {};
+  const seatsRef = useRef(seats);
+  seatsRef.current = seats;
+  const [metaDraft, setMetaDraft] = useState(() => getFoundryMeta(seats));
+  const [commentDrafts, setCommentDrafts] = useState({});
+
+  useEffect(() => {
+    setMetaDraft(getFoundryMeta(assignment.seats || {}));
+    setCommentDrafts({});
+    setOpenComments({});
+  }, [assignment.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const seatedIds = useMemo(() => allSeatedMemberIds(seats), [seats]);
   const phasesByMember = useMemo(() => foundryPhasesByMember(seats), [seats]);
   const totalSeats = FOUNDRY_BUILDINGS.reduce((s, b) => s + b.seats, 0);
@@ -353,6 +375,56 @@ function FoundryEditor({
 
   const setSub = (buildingKey, idx, subId) => {
     onChangeSeats(setPairedSub(seats, buildingKey, idx, subId));
+  };
+
+  const saveMetaPatch = (patch) => {
+    onChangeSeats(updateFoundryMeta(seatsRef.current, patch));
+  };
+
+  const updateMetaField = (key, val, commitNow = false) => {
+    setMetaDraft((prev) => ({ ...prev, [key]: val }));
+    if (commitNow) saveMetaPatch({ [key]: val });
+  };
+
+  const updateJoinerField = (kind, idx, val, commitNow = false) => {
+    setMetaDraft((prev) => {
+      const nextArr = [...prev[kind]];
+      nextArr[idx] = val;
+      if (commitNow) saveMetaPatch({ [kind]: nextArr });
+      return { ...prev, [kind]: nextArr };
+    });
+  };
+
+  const saveBuildingComment = (b, field, val) => {
+    const cur = seatsRef.current?._meta?.comments || {};
+    const prevEntry = cur[b.key] || {};
+    const nextComments = { ...cur, [b.key]: { ...prevEntry, [field]: val } };
+    saveMetaPatch({ comments: nextComments });
+  };
+
+  const resetBuildingComment = (b) => {
+    const cur = { ...(seatsRef.current?._meta?.comments || {}) };
+    delete cur[b.key];
+    setCommentDrafts((prev) => {
+      const next = { ...prev };
+      delete next[b.key];
+      return next;
+    });
+    saveMetaPatch({ comments: cur });
+  };
+
+  const resetAllMeta = () => {
+    if (!window.confirm("Reset all Foundry comments, heroes, formations, and general notice back to template defaults?")) return;
+    setMetaDraft({
+      ...FOUNDRY_DEFAULT_META,
+      rallyJoiners: [...FOUNDRY_DEFAULT_META.rallyJoiners],
+      garrisonJoiners: [...FOUNDRY_DEFAULT_META.garrisonJoiners],
+      comments: {},
+    });
+    setCommentDrafts({});
+    const nextSeats = { ...seatsRef.current };
+    delete nextSeats._meta;
+    onChangeSeats(nextSeats);
   };
 
   const slotRoleLabel = (b, idx) => {
@@ -417,6 +489,14 @@ function FoundryEditor({
               {buildings.map((b) => {
                 const bArr = Array.isArray(seats[b.key]) ? seats[b.key] : [];
                 const bFilled = bArr.slice(0, b.seats).filter(Boolean).length;
+                const savedCm = getBuildingComments(seats, b);
+                const draftCm = commentDrafts[b.key] || {};
+                const capText = draftCm.captain !== undefined ? draftCm.captain : savedCm.captain;
+                const teamText = draftCm.team !== undefined ? draftCm.team : savedCm.team;
+                const isCmOpen = !!openComments[b.key];
+                const previewText = capText
+                  ? `Captain: ${capText}`
+                  : (teamText || "").split("\n")[0] || "";
                 return (
                   <div
                     key={b.key}
@@ -432,7 +512,7 @@ function FoundryEditor({
                         justifyContent: "space-between",
                         alignItems: "center",
                         gap: 8,
-                        marginBottom: b.note ? 4 : 10,
+                        marginBottom: 4,
                       }}
                     >
                       <div style={{ fontSize: 13.5, fontWeight: 700, color: "var(--white)", display: "flex", alignItems: "center", gap: 8 }}>
@@ -442,12 +522,106 @@ function FoundryEditor({
                           <span style={{ fontSize: 10.5, color: "var(--steel-dim)", fontWeight: 500 }}>(optional)</span>
                         )}
                       </div>
-                      <span style={{ fontSize: 11.5, color: "var(--steel-dim)", fontFamily: "var(--font-mono)" }}>
-                        {bFilled} / {b.seats}
-                      </span>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <button
+                          type="button"
+                          className={`wsc-chip ${isCmOpen || savedCm.customized ? "active" : ""}`}
+                          style={{ padding: "3px 8px", fontSize: 10.5 }}
+                          onClick={() => setOpenComments((prev) => ({ ...prev, [b.key]: !prev[b.key] }))}
+                          title="View or edit Excel comments & instructions for this building"
+                        >
+                          <MessageSquare size={11} /> {savedCm.customized ? "Comment*" : "Comments"}
+                        </button>
+                        <span style={{ fontSize: 11.5, color: "var(--steel-dim)", fontFamily: "var(--font-mono)" }}>
+                          {bFilled} / {b.seats}
+                        </span>
+                      </div>
                     </div>
+                    {previewText && !isCmOpen && (
+                      <div
+                        style={{
+                          fontSize: 11,
+                          color: "var(--steel-dim)",
+                          marginBottom: b.note ? 2 : 9,
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                        title={previewText}
+                      >
+                        {previewText}
+                      </div>
+                    )}
                     {b.note && (
                       <div style={{ fontSize: 11.5, color: "var(--steel-dim)", marginBottom: 10 }}>{b.note}</div>
+                    )}
+                    {isCmOpen && (
+                      <div
+                        style={{
+                          background: "var(--surface-sub)",
+                          border: "1px solid var(--border)",
+                          borderRadius: 9,
+                          padding: "10px 11px",
+                          marginBottom: 11,
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 8,
+                        }}
+                      >
+                        {b.captainCommentCell && (
+                          <div>
+                            <label className="wsc-label" style={{ marginBottom: 4 }}>
+                              Captain comment ({b.captainCommentCell})
+                            </label>
+                            <input
+                              className="wsc-input"
+                              style={{ padding: "6px 9px", fontSize: 12 }}
+                              value={capText}
+                              onChange={(e) =>
+                                setCommentDrafts((prev) => ({
+                                  ...prev,
+                                  [b.key]: { ...(prev[b.key] || {}), captain: e.target.value },
+                                }))
+                              }
+                              onBlur={(e) => saveBuildingComment(b, "captain", e.target.value)}
+                              placeholder="e.g. Tp here and first march."
+                            />
+                          </div>
+                        )}
+                        <div>
+                          <label className="wsc-label" style={{ marginBottom: 4 }}>
+                            Team / Filler instructions ({b.commentCell})
+                          </label>
+                          <textarea
+                            className="wsc-textarea"
+                            rows={4}
+                            style={{ padding: "6px 9px", fontSize: 12, lineHeight: 1.4 }}
+                            value={teamText}
+                            onChange={(e) =>
+                              setCommentDrafts((prev) => ({
+                                ...prev,
+                                [b.key]: { ...(prev[b.key] || {}), team: e.target.value },
+                              }))
+                            }
+                            onBlur={(e) => saveBuildingComment(b, "team", e.target.value)}
+                          />
+                        </div>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                          <span style={{ fontSize: 11, color: "var(--steel-dim)" }}>
+                            Saves on blur · exports into Excel &amp; Discord
+                          </span>
+                          {savedCm.customized && (
+                            <button
+                              type="button"
+                              className="wsc-btn wsc-btn-sm"
+                              style={{ padding: "3px 8px", fontSize: 11 }}
+                              onClick={() => resetBuildingComment(b)}
+                            >
+                              <RotateCcw size={11} /> Reset default
+                            </button>
+                          )}
+                        </div>
+                      </div>
                     )}
                     {Array.from({ length: b.seats }).map((_, i) => {
                       const role = slotRoleLabel(b, i);
@@ -484,6 +658,166 @@ function FoundryEditor({
           </div>
         );
       })}
+
+      {/* Troop Composition — Heroes, Formations & General Notice (synced with Excel B48:C58 + D47, Discord & PNG) */}
+      <datalist id="foundry-hero-list">
+        {FOUNDRY_HERO_SUGGESTIONS.map((h) => (
+          <option key={h} value={h} />
+        ))}
+      </datalist>
+
+      <div className="wsc-phase-banner">
+        <span className="wsc-phase-title" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+          <Shield size={13} /> Troop Composition, Heroes &amp; Notice
+        </span>
+        <span className="wsc-phase-sub">Synced with Excel (B48:C58 &amp; D47), Discord &amp; PNG exports</span>
+      </div>
+
+      <div className="wsc-foundry-grid" style={{ marginBottom: 14 }}>
+        {/* Rally Formation & Heroes */}
+        <div className="wsc-card" style={{ borderTop: "2px solid var(--success)" }}>
+          <div style={{ fontSize: 13.5, fontWeight: 700, color: "var(--white)", marginBottom: 10 }}>
+            Rally Formation &amp; Heroes
+          </div>
+          <div className="wsc-field">
+            <label className="wsc-label">Formation / Ratio (B48)</label>
+            <input
+              className="wsc-input"
+              style={{ fontFamily: "var(--font-mono)" }}
+              value={metaDraft.rallyRatio}
+              onChange={(e) => updateMetaField("rallyRatio", e.target.value)}
+              onBlur={(e) => saveMetaPatch({ rallyRatio: e.target.value })}
+              placeholder="e.g. 50/10/40"
+            />
+            <div style={{ display: "flex", gap: 5, flexWrap: "wrap", marginTop: 6 }}>
+              {FOUNDRY_RATIO_PRESETS.rally.map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  className={`wsc-chip ${metaDraft.rallyRatio === r ? "active" : ""}`}
+                  style={{ padding: "3px 8px", fontSize: 11, fontFamily: "var(--font-mono)" }}
+                  onClick={() => updateMetaField("rallyRatio", r, true)}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="wsc-field">
+            <label className="wsc-label">Rally Lead Hero Trio (B49)</label>
+            <input
+              className="wsc-input"
+              value={metaDraft.rallyLead}
+              onChange={(e) => updateMetaField("rallyLead", e.target.value)}
+              onBlur={(e) => saveMetaPatch({ rallyLead: e.target.value })}
+              placeholder="e.g. Hervor/Karol/Rufus"
+            />
+          </div>
+          <div className="wsc-field" style={{ marginBottom: 0 }}>
+            <label className="wsc-label">Joiner Heroes (B52 · B54 · B56 · B58)</label>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 7 }}>
+              {[0, 1, 2, 3].map((i) => (
+                <input
+                  key={i}
+                  list="foundry-hero-list"
+                  className="wsc-input"
+                  style={{ padding: "6px 9px", fontSize: 12.5 }}
+                  value={metaDraft.rallyJoiners[i] || ""}
+                  onChange={(e) => updateJoinerField("rallyJoiners", i, e.target.value)}
+                  onBlur={(e) => {
+                    const nextArr = [...metaDraft.rallyJoiners];
+                    nextArr[i] = e.target.value;
+                    saveMetaPatch({ rallyJoiners: nextArr });
+                  }}
+                  placeholder={`Joiner ${i + 1}`}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Garrison Formation & Heroes */}
+        <div className="wsc-card" style={{ borderTop: "2px solid var(--frost)" }}>
+          <div style={{ fontSize: 13.5, fontWeight: 700, color: "var(--white)", marginBottom: 10 }}>
+            Garrison Formation &amp; Heroes
+          </div>
+          <div className="wsc-field">
+            <label className="wsc-label">Formation / Ratio (C48)</label>
+            <input
+              className="wsc-input"
+              style={{ fontFamily: "var(--font-mono)" }}
+              value={metaDraft.garrisonRatio}
+              onChange={(e) => updateMetaField("garrisonRatio", e.target.value)}
+              onBlur={(e) => saveMetaPatch({ garrisonRatio: e.target.value })}
+              placeholder="e.g. 50/15/35"
+            />
+            <div style={{ display: "flex", gap: 5, flexWrap: "wrap", marginTop: 6 }}>
+              {FOUNDRY_RATIO_PRESETS.garrison.map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  className={`wsc-chip ${metaDraft.garrisonRatio === r ? "active" : ""}`}
+                  style={{ padding: "3px 8px", fontSize: 11, fontFamily: "var(--font-mono)" }}
+                  onClick={() => updateMetaField("garrisonRatio", r, true)}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="wsc-field">
+            <label className="wsc-label">Garrison Lead Hero Trio (C49)</label>
+            <input
+              className="wsc-input"
+              value={metaDraft.garrisonLead}
+              onChange={(e) => updateMetaField("garrisonLead", e.target.value)}
+              onBlur={(e) => saveMetaPatch({ garrisonLead: e.target.value })}
+              placeholder="e.g. Karol/Lloydl/Ligeia"
+            />
+          </div>
+          <div className="wsc-field" style={{ marginBottom: 0 }}>
+            <label className="wsc-label">Joiner Heroes (C52 · C54 · C56 · C58)</label>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 7 }}>
+              {[0, 1, 2, 3].map((i) => (
+                <input
+                  key={i}
+                  list="foundry-hero-list"
+                  className="wsc-input"
+                  style={{ padding: "6px 9px", fontSize: 12.5 }}
+                  value={metaDraft.garrisonJoiners[i] || ""}
+                  onChange={(e) => updateJoinerField("garrisonJoiners", i, e.target.value)}
+                  onBlur={(e) => {
+                    const nextArr = [...metaDraft.garrisonJoiners];
+                    nextArr[i] = e.target.value;
+                    saveMetaPatch({ garrisonJoiners: nextArr });
+                  }}
+                  placeholder={`Joiner ${i + 1}`}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* General Notice (D47) */}
+      <div className="wsc-card" style={{ marginBottom: 14 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
+          <label className="wsc-label" style={{ margin: 0 }}>
+            General Foundry Notice / Reminder (D47)
+          </label>
+          <button type="button" className="wsc-btn wsc-btn-sm" onClick={resetAllMeta}>
+            <RotateCcw size={12} /> Reset all comments &amp; heroes to default
+          </button>
+        </div>
+        <textarea
+          className="wsc-textarea"
+          rows={3}
+          value={metaDraft.generalNotice}
+          onChange={(e) => updateMetaField("generalNotice", e.target.value)}
+          onBlur={(e) => saveMetaPatch({ generalNotice: e.target.value })}
+          placeholder="General reminders shown in Excel D47 and Discord…"
+        />
+      </div>
     </div>
   );
 }

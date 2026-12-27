@@ -10,7 +10,7 @@ import {
 } from "./constants.js";
 import { fmtPower, formatTenure, splitRoles, todayStr, usesRoles } from "./formatters.js";
 import { attendedEventIds, breakdownParts, computeReliability, isEventFinal } from "./reliability.js";
-import { formatSeatDisplay, getPairedSub } from "./seats.js";
+import { formatSeatDisplay, getFoundryMeta, getPairedSub } from "./seats.js";
 
 // Strip illegal XML 1.0 control chars and escape XML entities so Unicode game names never corrupt .xlsx XML.
 export const escapeXml = (s) =>
@@ -603,6 +603,60 @@ export async function exportFoundryTemplate(assignment, members) {
         xml = clearTemplateCell(xml, cellRef);
       }
     }
+  }
+
+  // Inject customized building comments & Troop Composition (heroes + formations) when overridden in _meta
+  const rawMeta = seats._meta && typeof seats._meta === "object" ? seats._meta : {};
+  const meta = getFoundryMeta(seats);
+
+  for (const b of FOUNDRY_BUILDINGS) {
+    const override = rawMeta.comments?.[b.key];
+    if (!override) continue;
+    if (override.captain !== undefined && b.captainCommentCell) {
+      const text = String(override.captain).trim();
+      xml = text ? injectTemplateCell(xml, b.captainCommentCell, text) : clearTemplateCell(xml, b.captainCommentCell);
+    }
+    if (override.team !== undefined && b.commentCell) {
+      const text = String(override.team).trim();
+      xml = text ? injectTemplateCell(xml, b.commentCell, text) : clearTemplateCell(xml, b.commentCell);
+    }
+  }
+
+  if (rawMeta.generalNotice !== undefined) {
+    const notice = String(rawMeta.generalNotice).trim();
+    xml = notice ? injectTemplateCell(xml, "D47", notice) : clearTemplateCell(xml, "D47");
+  }
+
+  if (rawMeta.rallyRatio !== undefined) {
+    const r = meta.rallyRatio.trim();
+    const label = /^rally\s*=/i.test(r) ? r : `RALLY = ${r}`;
+    xml = r ? injectTemplateCell(xml, "B48", label) : clearTemplateCell(xml, "B48");
+  }
+  if (rawMeta.garrisonRatio !== undefined) {
+    const g = meta.garrisonRatio.trim();
+    const label = /^garrison\s*=/i.test(g) ? g : `GARRISON = ${g}`;
+    xml = g ? injectTemplateCell(xml, "C48", label) : clearTemplateCell(xml, "C48");
+  }
+  if (rawMeta.rallyLead !== undefined) {
+    const v = meta.rallyLead.trim();
+    xml = v ? injectTemplateCell(xml, "B49", v) : clearTemplateCell(xml, "B49");
+  }
+  if (rawMeta.garrisonLead !== undefined) {
+    const v = meta.garrisonLead.trim();
+    xml = v ? injectTemplateCell(xml, "C49", v) : clearTemplateCell(xml, "C49");
+  }
+  const joinerRows = [52, 54, 56, 58];
+  if (Array.isArray(rawMeta.rallyJoiners)) {
+    joinerRows.forEach((row, i) => {
+      const v = (meta.rallyJoiners[i] || "").trim();
+      xml = v ? injectTemplateCell(xml, `B${row}`, v) : clearTemplateCell(xml, `B${row}`);
+    });
+  }
+  if (Array.isArray(rawMeta.garrisonJoiners)) {
+    joinerRows.forEach((row, i) => {
+      const v = (meta.garrisonJoiners[i] || "").trim();
+      xml = v ? injectTemplateCell(xml, `C${row}`, v) : clearTemplateCell(xml, `C${row}`);
+    });
   }
 
   zip.file(sheetPath, xml);

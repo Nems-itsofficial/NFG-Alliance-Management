@@ -1,6 +1,6 @@
 import { CANYON_TEAMS, FOUNDRY_BUILDINGS, FOUNDRY_PHASES } from "./constants.js";
 import { fmtDate } from "./formatters.js";
-import { formatSeatDisplay, getPairedSub } from "./seats.js";
+import { formatSeatDisplay, getBuildingComments, getFoundryMeta, getPairedSub } from "./seats.js";
 
 function toMemberMap(members) {
   const map = {};
@@ -34,6 +34,7 @@ export function formatCanyonDiscord(assignment, members) {
 export function formatFoundryDiscord(assignment, members) {
   const byId = toMemberMap(members);
   const seats = assignment.seats || {};
+  const meta = getFoundryMeta(seats);
   const legionLabel = assignment.legion === "LG2" ? "LG2" : "LG1";
   const lines = [
     `## 🔥 ${assignment.name || `Foundry ${legionLabel}`} — **${legionLabel}**${assignment.date ? ` (${fmtDate(assignment.date)})` : ""}`,
@@ -60,7 +61,13 @@ export function formatFoundryDiscord(assignment, members) {
         entries.push(`- [Fillers] ${b.defaultFillersText}`);
       }
       if (entries.length > 0) {
-        phaseLines.push(`**${b.label}**`, ...entries);
+        const cm = getBuildingComments(seats, b);
+        const notes = [];
+        if (cm.captain) notes.push(`> *Captain:* ${cm.captain.trim()}`);
+        if (cm.customized && cm.team && seats?._meta?.comments?.[b.key]?.team !== undefined) {
+          notes.push(`> ${cm.team.trim().replace(/\n+/g, "\n> ")}`);
+        }
+        phaseLines.push(`**${b.label}**`, ...notes, ...entries);
       }
     });
 
@@ -68,6 +75,18 @@ export function formatFoundryDiscord(assignment, members) {
       lines.push("", `### ⏱️ ${ph.label}`, ...phaseLines);
     }
   });
+
+  const rJoin = meta.rallyJoiners.filter(Boolean).join(", ");
+  const gJoin = meta.garrisonJoiners.filter(Boolean).join(", ");
+  lines.push(
+    "",
+    "### 🛡️ Troop Composition & Heroes",
+    `- **Rally:** \`${meta.rallyRatio}\`${meta.rallyLead ? ` · Lead: **${meta.rallyLead}**` : ""}${rJoin ? ` · Joiners: ${rJoin}` : ""}`,
+    `- **Garrison:** \`${meta.garrisonRatio}\`${meta.garrisonLead ? ` · Lead: **${meta.garrisonLead}**` : ""}${gJoin ? ` · Joiners: ${gJoin}` : ""}`
+  );
+  if (meta.generalNotice.trim()) {
+    lines.push("", `> ${meta.generalNotice.trim()}`);
+  }
 
   return lines.join("\n");
 }

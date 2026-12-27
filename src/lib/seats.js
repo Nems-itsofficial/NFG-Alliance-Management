@@ -1,4 +1,4 @@
-import { CANYON_TEAMS, FOUNDRY_BUILDINGS } from "./constants.js";
+import { CANYON_TEAMS, FOUNDRY_BUILDINGS, FOUNDRY_DEFAULT_META } from "./constants.js";
 
 /**
  * Safely collects every non-empty primary AND paired-sub member ID from a seats object.
@@ -8,6 +8,7 @@ export function allSeatedMemberIds(seats) {
   const out = new Set();
   if (!seats || typeof seats !== "object") return out;
   Object.entries(seats).forEach(([k, val]) => {
+    if (k === "_meta") return;
     if (k === "_subs") {
       if (val && typeof val === "object") {
         Object.values(val).forEach((arr) => {
@@ -103,10 +104,49 @@ export function foundryPhasesByMember(seats) {
 /**
  * Remaps both primary and `_subs` member UUIDs during JSON backup restore.
  */
+export function getFoundryMeta(seats) {
+  const raw = seats?._meta && typeof seats._meta === "object" ? seats._meta : {};
+  const normJoiners = (arr, fallback) =>
+    Array.from({ length: 4 }, (_, i) => (Array.isArray(arr) && arr[i] !== undefined ? String(arr[i]) : fallback[i] || ""));
+  return {
+    rallyRatio: raw.rallyRatio !== undefined ? String(raw.rallyRatio) : FOUNDRY_DEFAULT_META.rallyRatio,
+    garrisonRatio: raw.garrisonRatio !== undefined ? String(raw.garrisonRatio) : FOUNDRY_DEFAULT_META.garrisonRatio,
+    rallyLead: raw.rallyLead !== undefined ? String(raw.rallyLead) : FOUNDRY_DEFAULT_META.rallyLead,
+    rallyJoiners: normJoiners(raw.rallyJoiners, FOUNDRY_DEFAULT_META.rallyJoiners),
+    garrisonLead: raw.garrisonLead !== undefined ? String(raw.garrisonLead) : FOUNDRY_DEFAULT_META.garrisonLead,
+    garrisonJoiners: normJoiners(raw.garrisonJoiners, FOUNDRY_DEFAULT_META.garrisonJoiners),
+    generalNotice: raw.generalNotice !== undefined ? String(raw.generalNotice) : FOUNDRY_DEFAULT_META.generalNotice,
+    comments: raw.comments && typeof raw.comments === "object" ? raw.comments : {},
+  };
+}
+
+export function getBuildingComments(seats, building) {
+  const override = seats?._meta?.comments?.[building.key];
+  const hasCap = override && override.captain !== undefined;
+  const hasTeam = override && override.team !== undefined;
+  return {
+    captain: hasCap ? String(override.captain) : building.defaultCaptainComment || "",
+    team: hasTeam ? String(override.team) : building.defaultComment || "",
+    customized: Boolean(hasCap || hasTeam),
+  };
+}
+
+export function updateFoundryMeta(seats, patch) {
+  const base = seats && typeof seats === "object" ? seats : {};
+  const prevMeta = base._meta && typeof base._meta === "object" ? base._meta : {};
+  const nextMeta = { ...prevMeta, ...patch };
+  if (patch.comments !== undefined) {
+    nextMeta.comments = patch.comments;
+  }
+  return { ...base, _meta: nextMeta };
+}
+
 export function remapSeats(seats, memberMap) {
   const next = {};
   Object.entries(seats || {}).forEach(([k, val]) => {
-    if (k === "_subs" && val && typeof val === "object") {
+    if (k === "_meta") {
+      next._meta = val && typeof val === "object" ? JSON.parse(JSON.stringify(val)) : val;
+    } else if (k === "_subs" && val && typeof val === "object") {
       const subOut = {};
       Object.entries(val).forEach(([sk, arr]) => {
         subOut[sk] = Array.isArray(arr) ? arr.map((v) => (v && memberMap[v] ? memberMap[v] : v)) : arr;
