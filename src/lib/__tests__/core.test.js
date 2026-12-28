@@ -31,6 +31,7 @@ import {
   updateFoundryMeta,
 } from "../seats.js";
 import { formatCanyonDiscord, formatFoundryDiscord } from "../discordFormat.js";
+import { FOUNDRY_PNG_THEMES, chunkFoundryCardsZeroOrphan } from "../pngExports.js";
 import {
   BEAR_PRESETS,
   BEAR_SORT_KEYS,
@@ -454,12 +455,13 @@ describe("excel XML sanitization & OOXML template visual integrity", () => {
       customized: true,
     });
 
-    // Discord format reflects custom comments, ratios, heroes, and notice
+    // Discord format omits per-building comments while keeping ratios, heroes, and general notice
     const discord = formatFoundryDiscord(
       { name: "Foundry LG2", date: "2026-12-27", legion: "LG2", seats: updated },
       [{ id: "m1", name: "Borek" }]
     );
-    expect(discord).toContain("Hold East gate!");
+    expect(discord).not.toContain("Hold East gate!");
+    expect(discord).not.toContain("- Bring 2nd march");
     expect(discord).toContain("60/20/20");
     expect(discord).toContain("Hector/Reina/Gwen");
     expect(discord).toContain("Jasser, Seo-yoon, Jessi, Patrick");
@@ -513,7 +515,7 @@ describe("excel XML sanitization & OOXML template visual integrity", () => {
     const remapped = remapSeats(seatsWithHidden, { m1: "n1" });
     expect(remapped._meta.hiddenBuildings).toEqual(["transit", "repair1", "repair2", "repair3", "repair4", "boiler"]);
 
-    // Discord omits hidden buildings and keeps visible ones + comments
+    // Discord omits hidden buildings and per-building comments while keeping visible seats
     const discord = formatFoundryDiscord(
       { name: "Foundry Hidden Test", date: "2026-12-27", legion: "LG2", seats: seatsWithHidden },
       [
@@ -523,7 +525,8 @@ describe("excel XML sanitization & OOXML template visual integrity", () => {
       ]
     );
     expect(discord).toContain("Prototype 1");
-    expect(discord).toContain("Push north");
+    expect(discord).not.toContain("Push north");
+    expect(discord).not.toContain("Tp here and first march.");
     expect(discord).toContain("Alpha");
     expect(discord).not.toContain("Transit");
     expect(discord).not.toContain("Beta");
@@ -578,6 +581,20 @@ describe("excel XML sanitization & OOXML template visual integrity", () => {
     carried._meta.comments.proto1.captain = "Mutated";
     expect(plans[2].seats._meta.hiddenBuildings).toEqual(["transit"]);
     expect(plans[2].seats._meta.comments.proto1.captain).toBe("Hold!");
+  });
+
+  it("exposes 3 approved Foundry PNG themes and packs 1..8 building cards with zero orphan slots", () => {
+    expect(Object.keys(FOUNDRY_PNG_THEMES)).toEqual(["slate", "ember", "day"]);
+    for (let n = 1; n <= 8; n++) {
+      const cards = Array.from({ length: n }, (_, i) => i + 1);
+      const rows = chunkFoundryCardsZeroOrphan(cards);
+      expect(rows.flat()).toEqual(cards);
+      if (n >= 2) {
+        rows.forEach((r) => expect(r.length).toBeGreaterThanOrEqual(2));
+      }
+    }
+    expect(chunkFoundryCardsZeroOrphan([1, 2, 3]).map((r) => r.length)).toEqual([3]);
+    expect(chunkFoundryCardsZeroOrphan([1, 2, 3, 4, 5, 6, 7]).map((r) => r.length)).toEqual([3, 2, 2]);
   });
 });
 

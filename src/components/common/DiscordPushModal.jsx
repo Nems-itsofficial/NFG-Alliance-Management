@@ -17,6 +17,7 @@ export function DiscordPushModal({
 
   const [webhookId, setWebhookId] = useState("");
   const [mode, setMode] = useState(initialMode);
+  const [selectedTheme, setSelectedTheme] = useState("");
   const [message, setMessage] = useState("");
   const [sending, setSending] = useState(false);
 
@@ -24,6 +25,7 @@ export function DiscordPushModal({
     if (!payload) return;
     setWebhookId(pickDefaultWebhookId(list, payload.category));
     setMode(payload.hasImage && payload.buildPngBlob ? payload.defaultMode || "both" : "text");
+    setSelectedTheme(payload.defaultTheme || payload.themeOptions?.[0]?.id || "");
     setMessage(payload.defaultText || "");
     setSending(false);
   }, [payload]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -45,7 +47,7 @@ export function DiscordPushModal({
       let pngBlob = null;
       let fileName = "";
       if (hasImage && (mode === "image" || mode === "both")) {
-        const rendered = await payload.buildPngBlob();
+        const rendered = await payload.buildPngBlob(selectedTheme || undefined);
         pngBlob = rendered.blob;
         fileName = rendered.filename;
       }
@@ -146,6 +148,28 @@ export function DiscordPushModal({
                     </button>
                   );
                 })}
+              </div>
+            </div>
+          )}
+
+          {hasImage && Array.isArray(payload.themeOptions) && payload.themeOptions.length > 0 && mode !== "text" && (
+            <div className="wsc-field">
+              <label className="wsc-label">Graphic theme</label>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {payload.themeOptions.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`wsc-chip ${selectedTheme === opt.id ? "active" : ""}`}
+                    style={{ padding: "5px 11px", fontSize: 12 }}
+                    onClick={() => {
+                      setSelectedTheme(opt.id);
+                      payload.onThemeChange?.(opt.id);
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
               </div>
             </div>
           )}

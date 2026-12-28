@@ -719,9 +719,9 @@ export default function App() {
   );
 
   const exportFoundryImage = useCallback(
-    async (assignment) => {
+    async (assignment, themeKey = "slate") => {
       try {
-        await exportFoundryPng(assignment, members, config.allianceName);
+        await exportFoundryPng(assignment, members, config.allianceName, themeKey);
         notify("Foundry PNG graphic downloaded.", "ok");
       } catch (err) {
         console.error("Foundry PNG export failed:", err);

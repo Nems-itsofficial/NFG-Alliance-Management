@@ -1,6 +1,6 @@
 import { CANYON_TEAMS, FOUNDRY_BUILDINGS, FOUNDRY_PHASES } from "./constants.js";
 import { fmtDate } from "./formatters.js";
-import { formatSeatDisplay, getBuildingComments, getFoundryMeta, getPairedSub } from "./seats.js";
+import { formatSeatDisplay, getFoundryMeta, getPairedSub } from "./seats.js";
 
 function toMemberMap(members) {
   const map = {};
@@ -62,13 +62,7 @@ export function formatFoundryDiscord(assignment, members) {
         entries.push(`- [Fillers] ${b.defaultFillersText}`);
       }
       if (entries.length > 0) {
-        const cm = getBuildingComments(seats, b);
-        const notes = [];
-        if (cm.captain) notes.push(`> *Captain:* ${cm.captain.trim()}`);
-        if (cm.customized && cm.team && seats?._meta?.comments?.[b.key]?.team !== undefined) {
-          notes.push(`> ${cm.team.trim().replace(/\n+/g, "\n> ")}`);
-        }
-        phaseLines.push(`**${b.label}**`, ...notes, ...entries);
+        phaseLines.push(`**${b.label}**`, ...entries);
       }
     });
 

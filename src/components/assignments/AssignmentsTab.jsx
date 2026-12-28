@@ -24,7 +24,7 @@ import {
   updateFoundryMeta,
 } from "../../lib/seats.js";
 import { formatCanyonDiscord, formatCustomDiscord, formatFoundryDiscord } from "../../lib/discordFormat.js";
-import { renderCanyonPngBlob, renderFoundryPngBlob } from "../../lib/pngExports.js";
+import { FOUNDRY_PNG_THEME_OPTIONS, renderCanyonPngBlob, renderFoundryPngBlob } from "../../lib/pngExports.js";
 import { LabyrinthContext } from "../../context/AppContexts.jsx";
 import { PoolPanel, SeatPicker } from "../common/SeatPicker.jsx";
 import { EmptyState, Modal } from "../common/UI.jsx";
@@ -374,6 +374,22 @@ function FoundryEditor({
   const [showAll, setShowAll] = useState(false);
   const [openComments, setOpenComments] = useState({});
   const [showBuildingsPanel, setShowBuildingsPanel] = useState(false);
+  const [pngTheme, setPngTheme] = useState(() => {
+    try {
+      const saved = window.localStorage.getItem("wsc_foundry_png_theme");
+      return FOUNDRY_PNG_THEME_OPTIONS.some((o) => o.id === saved) ? saved : "slate";
+    } catch {
+      return "slate";
+    }
+  });
+  const updatePngTheme = (next) => {
+    setPngTheme(next);
+    try {
+      window.localStorage.setItem("wsc_foundry_png_theme", next);
+    } catch {
+      // ignore storage errors
+    }
+  };
   const roster = members.filter((m) => m.status !== "left");
   const powerByMember = useMemo(() => {
     const map = {};
@@ -538,14 +554,35 @@ function FoundryEditor({
                 hasImage: true,
                 defaultMode: "both",
                 defaultText: formatFoundryDiscord(assignment, members),
-                buildPngBlob: () => renderFoundryPngBlob(assignment, members, allianceName),
+                themeOptions: FOUNDRY_PNG_THEME_OPTIONS,
+                defaultTheme: pngTheme,
+                onThemeChange: updatePngTheme,
+                buildPngBlob: (tKey) => renderFoundryPngBlob(assignment, members, allianceName, tKey || pngTheme),
               })
             }
             title="Push graphic and/or lineup directly to a connected Discord channel"
           >
             <Send size={13} /> Send to Discord
           </button>
-          <button className="wsc-btn wsc-btn-sm" onClick={onExportPng} title="Download a high-res PNG lineup graphic for Discord">
+          <select
+            className="wsc-select"
+            style={{ width: "auto", padding: "5px 8px", fontSize: 12 }}
+            value={pngTheme}
+            onChange={(e) => updatePngTheme(e.target.value)}
+            title="Choose Foundry PNG theme"
+            aria-label="Foundry PNG theme"
+          >
+            {FOUNDRY_PNG_THEME_OPTIONS.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+          <button
+            className="wsc-btn wsc-btn-sm"
+            onClick={() => onExportPng(pngTheme)}
+            title="Download a high-res PNG lineup graphic for Discord"
+          >
             <ImageIcon size={13} /> Export PNG
           </button>
           <button className="wsc-btn wsc-btn-sm wsc-btn-danger" onClick={onDelete}>
@@ -825,7 +862,7 @@ function FoundryEditor({
                         </div>
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                           <span style={{ fontSize: 11, color: "var(--steel-dim)" }}>
-                            Saves on blur · exports into Excel, PNG &amp; Discord
+                            Saves on blur · exports into Excel sheet
                           </span>
                           {savedCm.customized && (
                             <button
@@ -1378,7 +1415,7 @@ export function AssignmentsTab({
         allianceName={allianceName}
         onChangeSeats={(seats) => onChangeFoundrySeats(openFoundry.id, seats)}
         onExport={() => onExportFoundry(openFoundry)}
-        onExportPng={() => onExportFoundryPng(openFoundry)}
+        onExportPng={(themeKey) => onExportFoundryPng(openFoundry, themeKey)}
         onCopyDiscord={onCopyDiscord}
         onSendDiscord={onSendDiscord}
         onDelete={() => confirmDeleteOne("foundry", openFoundry)}
