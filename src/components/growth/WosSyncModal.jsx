@@ -24,7 +24,10 @@ export function WosSyncModal({
   notify,
 }) {
   const apiCfg = config?.wosApiConfig || {};
-  const hasKey = Boolean(apiCfg.apiKey && String(apiCfg.apiKey).trim().startsWith("wos_"));
+  const hasKey = Boolean(
+    apiCfg.useServerSecret ||
+    (apiCfg.apiKey && String(apiCfg.apiKey).trim().startsWith("wos_"))
+  );
   const stateId = String(apiCfg.stateId || "713").trim();
   const allianceTag = String(apiCfg.allianceTag || "NFG").trim();
 

@@ -364,9 +364,33 @@ export function ConfigModal({
               />
             </div>
           </div>
+          {config.wosApiConfig?.useServerSecret && (
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                padding: "9px 11px",
+                marginBottom: 12,
+                borderRadius: 8,
+                border: "1px solid color-mix(in srgb, var(--ok, #22c55e) 35%, transparent)",
+                background: "color-mix(in srgb, var(--ok, #22c55e) 10%, transparent)",
+                color: "var(--ok, #22c55e)",
+                fontSize: 12,
+                lineHeight: 1.4,
+              }}
+            >
+              <Shield size={14} style={{ flexShrink: 0 }} />
+              <span>
+                Stored securely as hidden Supabase Secret (<code style={{ fontFamily: "var(--font-mono)" }}>WOS_API_KEY</code>)
+                {config.wosApiConfig.keyHint ? ` (${config.wosApiConfig.keyHint})` : ""} — officers can sync without seeing the raw key.
+              </span>
+            </div>
+          )}
           <div className="wsc-field">
             <label className="wsc-label">
-              Whiteout Stats API Key {wosKey ? `(${maskWosApiKey(wosKey)})` : ""}
+              {config.wosApiConfig?.useServerSecret ? "Optional Override Key" : "Whiteout Stats API Key"}{" "}
+              {wosKey ? `(${maskWosApiKey(wosKey)})` : ""}
             </label>
             <div style={{ display: "flex", gap: 6 }}>
               <input
@@ -375,7 +399,11 @@ export function ConfigModal({
                 type={showWosKey ? "text" : "password"}
                 value={wosKey}
                 onChange={(e) => setWosKey(e.target.value)}
-                placeholder="wos_..."
+                placeholder={
+                  config.wosApiConfig?.useServerSecret
+                    ? "Leave blank to keep using hidden WOS_API_KEY secret"
+                    : "wos_..."
+                }
               />
               <button
                 type="button"
@@ -469,12 +497,21 @@ export function ConfigModal({
                 leaverRetentionDays: retention,
                 rankLabels,
                 discordWebhooks,
-                wosApiConfig: {
-                  ...(config.wosApiConfig || {}),
-                  apiKey: wosKey.trim(),
-                  stateId: wosStateId.trim() || "713",
-                  allianceTag: wosTag.trim() || "NFG",
-                },
+                wosApiConfig: (() => {
+                  const base = {
+                    ...(config.wosApiConfig || {}),
+                    stateId: wosStateId.trim() || "713",
+                    allianceTag: wosTag.trim() || "NFG",
+                  };
+                  const trimmed = wosKey.trim();
+                  if (trimmed) {
+                    base.apiKey = trimmed;
+                    base.keyHint = maskWosApiKey(trimmed);
+                  } else if (!base.useServerSecret) {
+                    delete base.apiKey;
+                  }
+                  return base;
+                })(),
               })
             }
           >
