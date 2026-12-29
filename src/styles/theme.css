@@ -353,6 +353,126 @@ html[data-theme="day"] {
   color: var(--frost-bright);
 }
 
+.wsc-side-footer {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+}
+
+.wsc-side.collapsed .wsc-side-footer {
+  align-items: center;
+}
+
+.wsc-mobile-only {
+  display: none;
+}
+
+/* ---------- Action Dropdown Menu ---------- */
+.wsc-menu-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.wsc-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 196px;
+  background: var(--panel-solid);
+  border: 1px solid var(--border-strong);
+  border-radius: 11px;
+  padding: 5px;
+  box-shadow: var(--shadow-modal);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.wsc-menu.left {
+  right: auto;
+  left: 0;
+}
+
+.wsc-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--white);
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.wsc-menu-item:hover:not(:disabled) {
+  background: var(--accent-subtle);
+  color: var(--frost-bright);
+}
+
+.wsc-menu-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.wsc-menu-item.danger {
+  color: var(--danger);
+}
+
+.wsc-menu-item.danger:hover:not(:disabled) {
+  background: rgba(236, 104, 91, 0.14);
+  color: var(--danger);
+}
+
+.wsc-menu-item.active {
+  background: var(--accent-soft);
+  color: var(--frost-bright);
+}
+
+.wsc-menu-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--steel);
+  flex-shrink: 0;
+}
+
+.wsc-menu-item:hover:not(:disabled) .wsc-menu-item-icon {
+  color: var(--frost-bright);
+}
+
+.wsc-menu-item-hint {
+  font-size: 10.5px;
+  color: var(--steel-dim);
+  font-family: var(--font-mono);
+}
+
+.wsc-menu-sep {
+  height: 1px;
+  background: var(--border-soft);
+  margin: 4px 6px;
+}
+
+.wsc-menu-label {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--steel-dim);
+  padding: 5px 10px 3px;
+}
+
 /* ---------- Main Shell & Topbar ---------- */
 .wsc-main {
   flex: 1;
@@ -1335,6 +1455,11 @@ html[data-theme="day"] {
   }
   .wsc-brand-mobile {
     display: flex;
+  }
+  .wsc-mobile-only {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
   }
   .wsc-grid-hero {
     grid-template-columns: 1fr;

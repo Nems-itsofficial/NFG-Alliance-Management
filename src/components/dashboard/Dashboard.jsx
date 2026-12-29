@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { LogOut, Swords, Zap } from "lucide-react";
+import { CheckCircle2, LogOut, Swords, Zap } from "lucide-react";
 import { CLASSES, CLASS_COLORS, FC_TROOP_LEVELS } from "../../lib/constants.js";
-import { fmtDate, fmtPower, todayStr } from "../../lib/formatters.js";
+import { fmtDate, fmtDateTime, fmtPower, todayStr } from "../../lib/formatters.js";
 import { attendedEventIds, breakdownParts, isEventFinal } from "../../lib/reliability.js";
 import { EmptyState, ReadinessGauge, TrendMark } from "../common/UI.jsx";
 
@@ -179,9 +179,8 @@ export function T12SkillCard({ members, growth }) {
   );
 }
 
-export function Dashboard({ members, growth, events, participation, reliability, onOpenEvent, onInspectMember }) {
+export function Dashboard({ members, growth, events, participation, reliability, lastSyncedAt, onOpenEvent, onInspectMember }) {
   const activeMembers = members.filter((m) => m.status !== "left");
-  const leaverCount = members.length - activeMembers.length;
   const [view, setView] = useState("flagged");
   const today = todayStr();
 
@@ -258,16 +257,23 @@ export function Dashboard({ members, growth, events, participation, reliability,
     return Math.round((total / withSignups.length) * 100);
   }, [events, participation, today, finalSet, signedByEvent]);
 
-  const totalPower = useMemo(() => {
+  const { totalPower, fc10Count } = useMemo(() => {
     const byMember = {};
     growth.forEach((g) => {
       byMember[g.memberId] = g;
     });
-    return activeMembers.reduce((sum, m) => {
-      const p = byMember[m.id]?.power;
-      return sum + (p !== "" && p !== undefined && p !== null ? Number(p) : 0);
-    }, 0);
+    let sum = 0;
+    let fc10 = 0;
+    activeMembers.forEach((m) => {
+      const g = byMember[m.id];
+      const p = g?.power;
+      if (p !== "" && p !== undefined && p !== null) sum += Number(p);
+      if (g?.furnaceLevel === "FC10") fc10 += 1;
+    });
+    return { totalPower: sum, fc10Count: fc10 };
   }, [growth, activeMembers]);
+  const avgPower = activeMembers.length > 0 && totalPower > 0 ? totalPower / activeMembers.length : 0;
+  const fc10Pct = activeMembers.length > 0 ? Math.round((fc10Count / activeMembers.length) * 100) : 0;
 
   return (
     <div>
@@ -282,6 +288,7 @@ export function Dashboard({ members, growth, events, participation, reliability,
             <div className="wsc-power-sub">
               Across {activeMembers.length} active member{activeMembers.length !== 1 ? "s" : ""}
               {unreliable.length > 0 ? ` · ${unreliable.length} attendance flag${unreliable.length !== 1 ? "s" : ""}` : ""}
+              {lastSyncedAt ? ` · Synced ${fmtDateTime(lastSyncedAt)}` : ""}
             </div>
           </div>
         </div>
@@ -292,8 +299,17 @@ export function Dashboard({ members, growth, events, participation, reliability,
         style={{ gridTemplateColumns: "repeat(auto-fit, minmax(165px, 1fr))", marginBottom: 16 }}
       >
         <div className="wsc-card wsc-stat-card">
-          <div className="wsc-stat-label">Active members</div>
-          <div className="wsc-stat-val">{activeMembers.length}</div>
+          <div className="wsc-stat-label">Avg member power</div>
+          <div className="wsc-stat-val">{avgPower > 0 ? fmtPower(avgPower) : "—"}</div>
+        </div>
+        <div className="wsc-card wsc-stat-card">
+          <div className="wsc-stat-label">FC10 ready</div>
+          <div className="wsc-stat-val" style={{ color: fc10Pct >= 70 ? "var(--frost)" : undefined }}>
+            {activeMembers.length > 0 ? `${fc10Pct}%` : "—"}
+          </div>
+          <div style={{ fontSize: 11.5, color: "var(--steel-dim)", marginTop: 2, fontFamily: "var(--font-mono)" }}>
+            {fc10Count} / {activeMembers.length} chiefs
+          </div>
         </div>
         <div className="wsc-card wsc-stat-card">
           <div className="wsc-stat-label">Events logged</div>
@@ -303,12 +319,6 @@ export function Dashboard({ members, growth, events, participation, reliability,
           <div className="wsc-stat-label">Avg show-up rate</div>
           <div className="wsc-stat-val" style={{ color: avgTurnout >= 70 ? "var(--success)" : undefined }}>
             {events.length > 0 ? `${avgTurnout}%` : "—"}
-          </div>
-        </div>
-        <div className="wsc-card wsc-stat-card">
-          <div className="wsc-stat-label">Leavers on file</div>
-          <div className="wsc-stat-val" style={{ color: "var(--steel)" }}>
-            {leaverCount}
           </div>
         </div>
       </div>
@@ -332,17 +342,35 @@ export function Dashboard({ members, growth, events, participation, reliability,
         <T12SkillCard members={activeMembers} growth={growth} />
       </div>
 
-      <div className="wsc-card" style={{ marginTop: 14 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12, flexWrap: "wrap" }}>
-          <LogOut size={15} color="var(--amber)" />
+      <div
+        className="wsc-card"
+        style={{
+          marginTop: 14,
+          padding: view === "flagged" && unreliable.length === 0 ? "12px 18px" : undefined,
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+            marginBottom: view === "flagged" && unreliable.length === 0 ? 0 : 12,
+            flexWrap: "wrap",
+          }}
+        >
+          {view === "flagged" && unreliable.length === 0 ? (
+            <CheckCircle2 size={15} color="var(--success)" />
+          ) : (
+            <LogOut size={15} color="var(--amber)" />
+          )}
           <div className="wsc-stat-label" style={{ margin: 0 }}>
-            Unreliable Attendance
+            Attendance Watchlist
           </div>
-          <span style={{ fontSize: 12, color: "var(--steel-dim)" }}>
+          <span style={{ fontSize: 12, color: view === "flagged" && unreliable.length === 0 ? "var(--success)" : "var(--steel-dim)" }}>
             {view === "flagged"
               ? unreliable.length > 0
                 ? `${unreliable.length} flagged`
-                : ""
+                : "All clear · 0 flagged"
               : `${everyone.length} of ${activeMembers.length} members have sign-ups`}
           </span>
           <div className="wsc-tabs" style={{ marginLeft: "auto" }}>
@@ -361,18 +389,11 @@ export function Dashboard({ members, growth, events, participation, reliability,
             ))}
           </div>
         </div>
-        {rows.length === 0 ? (
-          view === "flagged" ? (
-            <EmptyState
-              title="No reliability concerns"
-              body="Members with 2+ incidents (no-show, late, offline in between or left early) making up half or more of their last 5 sign-ups will show here, with their most recent note. Older incidents roll off on their own as new sign-ups come in."
-            />
-          ) : (
-            <EmptyState
-              title="No sign-ups yet"
-              body="Once members sign up for events, their recent and all-time rates will show here."
-            />
-          )
+        {view === "flagged" && unreliable.length === 0 ? null : rows.length === 0 ? (
+          <EmptyState
+            title="No sign-ups yet"
+            body="Once members sign up for events, their recent and all-time rates will show here."
+          />
         ) : (
           <div className="wsc-scroll" style={{ maxHeight: 380, overflowY: "auto" }}>
             <table className="wsc-table">

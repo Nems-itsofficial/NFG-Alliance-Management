@@ -49,7 +49,7 @@ import { BottomNav, Sidebar } from "./components/common/Navigation.jsx";
 import { MemberDrawer } from "./components/common/MemberDrawer.jsx";
 import { DiscordPushModal } from "./components/common/DiscordPushModal.jsx";
 import { QuickSearchModal } from "./components/common/QuickSearchModal.jsx";
-import { ToastStack } from "./components/common/UI.jsx";
+import { ActionMenu, ToastStack } from "./components/common/UI.jsx";
 import { Dashboard } from "./components/dashboard/Dashboard.jsx";
 import { LeaversTab, MemberModal, RosterTab } from "./components/roster/RosterTab.jsx";
 import { GrowthTab, LogGrowthModal, TrackerImportModal } from "./components/growth/GrowthTab.jsx";
@@ -934,6 +934,20 @@ export default function App() {
   const roster = members.filter((m) => m.status !== "left");
   const leaverCount = members.filter((m) => m.status === "left").length;
 
+  const recordWosSyncTimestamp = useCallback(
+    async (field) => {
+      const ts = new Date().toISOString();
+      const nextApiCfg = { ...(config.wosApiConfig || {}), [field]: ts };
+      setConfig((prev) => ({ ...prev, wosApiConfig: { ...(prev.wosApiConfig || {}), [field]: ts } }));
+      try {
+        await supabase.from("settings").update({ wos_api_config: nextApiCfg }).eq("id", 1);
+      } catch {
+        // non-fatal timestamp persistence failure
+      }
+    },
+    [config.wosApiConfig]
+  );
+
   const applyWosSync = useCallback(
     async (plan) => {
       const { out, snapshot } = await runWosSyncApply(supabase, plan, { members, growth });
@@ -953,9 +967,10 @@ export default function App() {
           return Object.values(map);
         });
       }
+      recordWosSyncTimestamp("lastSyncedAt");
       return { out, snapshot };
     },
-    [members, growth]
+    [members, growth, recordWosSyncTimestamp]
   );
 
   const undoWosSync = useCallback(async (snapshot) => {
@@ -1177,6 +1192,13 @@ export default function App() {
             leaverCount={leaverCount}
             collapsed={sidebarCollapsed}
             onToggleCollapse={toggleSidebar}
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            onOpenSettings={() => {
+              setConfigSection("general");
+              setShowConfig(true);
+            }}
+            onSignOut={() => supabase.auth.signOut()}
           />
           <div className="wsc-main">
             <div className="wsc-topbar">
@@ -1192,15 +1214,6 @@ export default function App() {
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 <button
-                  className="wsc-btn wsc-btn-sm"
-                  onClick={toggleTheme}
-                  aria-label={theme === "day" ? "Switch to Dark mode" : "Switch to Day mode"}
-                  title={theme === "day" ? "Switch to Dark mode" : "Switch to Day mode"}
-                >
-                  {theme === "day" ? <Moon size={14} /> : <Sun size={14} />}
-                  <span className="wsc-theme-label">{theme === "day" ? "Dark" : "Day"}</span>
-                </button>
-                <button
                   className="wsc-btn wsc-btn-icon"
                   onClick={() => setShowQuickSearch(true)}
                   aria-label="Quick search (Ctrl+K)"
@@ -1208,11 +1221,6 @@ export default function App() {
                 >
                   <Search size={15} />
                 </button>
-                {tab === "dashboard" && (
-                  <button className="wsc-btn wsc-btn-sm" onClick={() => setShowConfig(true)} aria-label="Settings">
-                    <Settings size={14} /> Settings &amp; Exports
-                  </button>
-                )}
                 {tab === "roster" && (
                   <button className="wsc-btn wsc-btn-primary" onClick={() => setShowAddMember(true)}>
                     <Plus size={14} /> Add member
@@ -1221,23 +1229,31 @@ export default function App() {
                 {tab === "growth" && (
                   <>
                     <button
-                      className="wsc-btn"
-                      style={{ borderColor: "var(--frost-border)", color: "var(--frost)" }}
+                      className="wsc-btn wsc-btn-primary"
                       onClick={() => setShowWosSync(true)}
                       title="Pull live Roster, Troops, Gear & Hive from Whiteout Stats API"
                     >
                       <Zap size={13} /> Game Sync
                     </button>
-                    <button className="wsc-btn" onClick={() => setShowImport(true)} disabled={roster.length === 0}>
-                      <Upload size={13} /> Import tracker
-                    </button>
-                    <button
-                      className="wsc-btn wsc-btn-primary"
-                      onClick={() => openGrowthFor(null)}
+                    <ActionMenu
+                      label="More"
+                      size=""
                       disabled={roster.length === 0}
-                    >
-                      <Plus size={14} /> Log data
-                    </button>
+                      items={[
+                        {
+                          label: "Import tracker",
+                          icon: <Upload size={13} />,
+                          disabled: roster.length === 0,
+                          onClick: () => setShowImport(true),
+                        },
+                        {
+                          label: "Log data manually",
+                          icon: <Plus size={13} />,
+                          disabled: roster.length === 0,
+                          onClick: () => openGrowthFor(null),
+                        },
+                      ]}
+                    />
                   </>
                 )}
                 {tab === "events" && (
@@ -1245,14 +1261,35 @@ export default function App() {
                     <Plus size={14} /> Add event
                   </button>
                 )}
-                <button
-                  className="wsc-btn wsc-btn-icon"
-                  onClick={() => supabase.auth.signOut()}
-                  aria-label="Sign out"
-                  title="Sign out"
-                >
-                  <LogOut size={15} />
-                </button>
+                <div className="wsc-mobile-only">
+                  <button
+                    className="wsc-btn wsc-btn-icon"
+                    onClick={toggleTheme}
+                    aria-label={theme === "day" ? "Switch to Dark mode" : "Switch to Day mode"}
+                    title={theme === "day" ? "Switch to Dark mode" : "Switch to Day mode"}
+                  >
+                    {theme === "day" ? <Moon size={15} /> : <Sun size={15} />}
+                  </button>
+                  <button
+                    className="wsc-btn wsc-btn-icon"
+                    onClick={() => {
+                      setConfigSection("general");
+                      setShowConfig(true);
+                    }}
+                    aria-label="Settings & Exports"
+                    title="Settings & Exports"
+                  >
+                    <Settings size={15} />
+                  </button>
+                  <button
+                    className="wsc-btn wsc-btn-icon"
+                    onClick={() => supabase.auth.signOut()}
+                    aria-label="Sign out"
+                    title="Sign out"
+                  >
+                    <LogOut size={15} />
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -1265,6 +1302,7 @@ export default function App() {
                   events={events}
                   participation={participation}
                   reliability={reliability}
+                  lastSyncedAt={config.wosApiConfig?.lastSyncedAt || ""}
                   onOpenEvent={(ev) => setOpenEvent(ev)}
                   onInspectMember={(m) => setInspectMember(m)}
                 />
@@ -1407,6 +1445,7 @@ export default function App() {
               growth={growth}
               onApply={applyWosSync}
               onUndo={undoWosSync}
+              onStatsSynced={() => recordWosSyncTimestamp("lastStatsSyncedAt")}
               onExportBackup={exportBackup}
               onOpenSettings={() => {
                 setConfigSection("api");

@@ -679,26 +679,25 @@ export function GrowthTab({ members, growth, reliability, onEditMember }) {
             </div>
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
               {[
-                ["all", `All (${members.length})`],
-                ["flagged", `Flagged (${flaggedCount})`],
-                ["missing_troops", `Missing FC/T12 (${missingTroopsCount})`],
-                ["no_lab", `No Labyrinth (${noLabCount})`],
-              ].map(([k, lbl]) => (
-                <button
-                  key={k}
-                  type="button"
-                  className={`wsc-chip ${quickFilter === k ? "active" : ""}`}
-                  onClick={() => setQuickFilter(k)}
-                >
-                  {lbl}
-                </button>
-              ))}
+                ["all", `All (${members.length})`, members.length],
+                ["flagged", `Flagged (${flaggedCount})`, flaggedCount],
+                ["missing_troops", `Missing FC/T12 (${missingTroopsCount})`, missingTroopsCount],
+                ["no_lab", `No Labyrinth (${noLabCount})`, noLabCount],
+              ]
+                .filter(([k, , count]) => k === "all" || count > 0 || quickFilter === k)
+                .map(([k, lbl]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    className={`wsc-chip ${quickFilter === k ? "active" : ""}`}
+                    onClick={() => setQuickFilter(k)}
+                  >
+                    {lbl}
+                  </button>
+                ))}
             </div>
           </div>
           <div className="wsc-card" style={{ padding: 0, overflow: "hidden" }}>
-            <div style={{ padding: "11px 16px", fontSize: 12.5, color: "var(--steel-dim)", borderBottom: "1px solid var(--border-soft)" }}>
-              Click a row to update a member&apos;s profile. Troops shown as Infantry / Lancer / Marksman. Click column headers to sort.
-            </div>
             <div className="wsc-scroll" style={{ overflowX: "auto", maxHeight: "70vh" }}>
               <table className="wsc-table">
                 <thead>
@@ -707,7 +706,7 @@ export function GrowthTab({ members, growth, reliability, onEditMember }) {
                     <SortHeader sortKeyName="power">Power</SortHeader>
                     <SortHeader
                       sortKeyName="labyrinth"
-                      title="Labyrinth rank within the alliance from imported tracker scores. #1 = strongest."
+                      title="Labyrinth rank within the alliance (from Game Sync or tracker import). #1 = strongest."
                     >
                       Labyrinth
                     </SortHeader>

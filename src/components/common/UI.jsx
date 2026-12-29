@@ -1,5 +1,5 @@
-import { useContext, useEffect, useState } from "react";
-import { X } from "lucide-react";
+import { useContext, useEffect, useRef, useState } from "react";
+import { ChevronDown, X } from "lucide-react";
 import { RELIABILITY } from "../../lib/constants.js";
 import { fmtNum, formatTenure, roleColor, splitRoles } from "../../lib/formatters.js";
 import { LabyrinthContext, ReliabilityContext } from "../../context/AppContexts.jsx";
@@ -376,6 +376,85 @@ export function ToastStack({ toasts, onDismiss }) {
           <X size={13} color="var(--steel-dim)" />
         </div>
       ))}
+    </div>
+  );
+}
+
+export function ActionMenu({ label, icon, variant = "", size = "sm", align = "right", title, disabled = false, items = [], children }) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onMouseDown = (e) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false);
+    };
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  const close = () => setOpen(false);
+  const btnCls = ["wsc-btn", size === "sm" ? "wsc-btn-sm" : "", variant === "primary" ? "wsc-btn-primary" : ""]
+    .filter(Boolean)
+    .join(" ");
+
+  return (
+    <div className="wsc-menu-wrap" ref={wrapRef}>
+      <button
+        type="button"
+        className={btnCls}
+        disabled={disabled}
+        title={title}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        onClick={() => setOpen((v) => !v)}
+      >
+        {icon}
+        {label && <span>{label}</span>}
+        <ChevronDown size={12} style={{ opacity: 0.78, marginLeft: -1 }} />
+      </button>
+      {open && (
+        <div className={`wsc-menu ${align === "left" ? "left" : ""}`} role="menu">
+          {items.map((it, idx) => {
+            if (it.type === "sep") return <div key={`sep-${idx}`} className="wsc-menu-sep" />;
+            if (it.type === "label") {
+              return (
+                <div key={`lbl-${idx}`} className="wsc-menu-label">
+                  {it.label}
+                </div>
+              );
+            }
+            return (
+              <button
+                key={it.key || it.label || idx}
+                type="button"
+                role="menuitem"
+                disabled={it.disabled}
+                className={`wsc-menu-item ${it.danger ? "danger" : ""} ${it.active ? "active" : ""}`}
+                onClick={() => {
+                  if (!it.keepOpen) setOpen(false);
+                  it.onClick?.();
+                }}
+              >
+                {it.icon && <span className="wsc-menu-item-icon">{it.icon}</span>}
+                <span style={{ flex: 1, textAlign: "left" }}>{it.label}</span>
+                {it.hint && <span className="wsc-menu-item-hint">{it.hint}</span>}
+              </button>
+            );
+          })}
+          {typeof children === "function" ? children(close) : children}
+        </div>
+      )}
     </div>
   );
 }

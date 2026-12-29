@@ -430,7 +430,7 @@ export function ConfigModal({
           <div className="wsc-class-block">
             <div className="wsc-class-title">Lossless Recovery Backup (.json)</div>
             <div style={{ fontSize: 12.5, color: "var(--steel)", marginBottom: 10, lineHeight: 1.45 }}>
-              Exports all 8 tables (including battle plans &amp; rank labels) into a single restore-ready snapshot.
+              Exports all 11 tables (including battle plans, Bear maps, combat stats &amp; settings) into a single restore-ready snapshot.
             </div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               <button className="wsc-btn wsc-btn-sm" onClick={onExportBackup}>
@@ -470,6 +470,7 @@ export function ConfigModal({
                 rankLabels,
                 discordWebhooks,
                 wosApiConfig: {
+                  ...(config.wosApiConfig || {}),
                   apiKey: wosKey.trim(),
                   stateId: wosStateId.trim() || "713",
                   allianceTag: wosTag.trim() || "NFG",

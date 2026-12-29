@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { CheckSquare, Pencil, RotateCcw, Save, Search, Trash2, UserX, X } from "lucide-react";
+import { CheckSquare, Pencil, RotateCcw, Save, Search, StickyNote, Trash2, UserX, X } from "lucide-react";
 import { RANKS, RANKS_DESC, ROSTER_COLS } from "../../lib/constants.js";
 import {
   daysAgo,
+  effectiveJoinDate,
   fmtDate,
   fmtNum,
   fmtPower,
@@ -21,7 +22,7 @@ export function MemberModal({ member, onClose, onSave, onDelete }) {
       rank: "R1",
       status: "active",
       customRole: "",
-      joinDate: "",
+      joinDate: todayStr(),
       leftDate: "",
       notes: "",
       aliases: [],
@@ -110,7 +111,7 @@ export function MemberModal({ member, onClose, onSave, onDelete }) {
             onChange={(e) => set("joinDate", e.target.value)}
           />
           <div style={{ fontSize: 12, color: "var(--steel-dim)", marginTop: 4 }}>
-            Blank by default — set it if you know it, otherwise tenure shows &quot;Unknown&quot;.
+            Defaults to when the player was added; edit anytime if you know their earlier join date.
           </div>
         </div>
         {isLeft && (
@@ -229,7 +230,7 @@ function RankGroup({
         </span>
       </div>
       <div className="wsc-scroll" style={{ overflowX: "auto" }}>
-        <table className="wsc-table" style={{ tableLayout: "fixed", width: "100%", minWidth: 760 }}>
+        <table className="wsc-table" style={{ tableLayout: "fixed", width: "100%", minWidth: 620 }}>
           <thead>
             <tr>
               {selectMode && (
@@ -242,13 +243,13 @@ function RankGroup({
                   />
                 </th>
               )}
-              <th style={{ width: 205 }}>Name</th>
+              <th style={{ width: 220 }}>Name</th>
               {ROSTER_COLS.map((c) => (
                 <th key={c.key} style={{ width: c.width, textAlign: c.align }}>
                   {c.label}
                 </th>
               ))}
-              <th>Notes</th>
+              <th style={{ width: 34, textAlign: "center" }} title="Notes"></th>
               <th style={{ width: 38 }}></th>
             </tr>
           </thead>
@@ -256,6 +257,8 @@ function RankGroup({
             {list.map((m) => {
               const last = lastActivityByMember[m.id];
               const power = powerByMember[m.id];
+              const effJoin = effectiveJoinDate(m);
+              const hasNotes = Boolean(m.notes && m.notes.trim());
               return (
                 <tr key={m.id}>
                   {selectMode && (
@@ -280,25 +283,21 @@ function RankGroup({
                   <td style={{ fontFamily: "var(--font-mono)", color: "var(--white)", textAlign: "right" }}>
                     {power !== undefined && power !== "" ? <span title={fmtNum(power)}>{fmtPower(power)}</span> : "—"}
                   </td>
-                  <td style={{ color: "var(--steel)", textAlign: "center" }}>
-                    {m.joinDate ? fmtDate(m.joinDate) : "Unknown"}
-                  </td>
-                  <td style={{ color: "var(--steel)", fontFamily: "var(--font-mono)", textAlign: "center" }}>
-                    <TenureLabel joinDate={m.joinDate} />
+                  <td
+                    style={{ color: "var(--steel)", fontFamily: "var(--font-mono)", textAlign: "center" }}
+                    title={effJoin ? `Joined ${fmtDate(effJoin)}${!m.joinDate ? " (entry date)" : ""}` : ""}
+                  >
+                    <TenureLabel joinDate={effJoin} />
                   </td>
                   <td style={{ color: "var(--steel)", textAlign: "center" }}>
                     {last ? fmtDate(last) : "No data"}
                   </td>
                   <td
-                    style={{
-                      color: "var(--steel-dim)",
-                      whiteSpace: "nowrap",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                    }}
-                    title={m.notes || ""}
+                    style={{ textAlign: "center", cursor: hasNotes ? "pointer" : undefined }}
+                    title={hasNotes ? m.notes : undefined}
+                    onClick={hasNotes ? () => (onInspectMember ? onInspectMember(m) : onEdit(m)) : undefined}
                   >
-                    {m.notes || "—"}
+                    {hasNotes ? <StickyNote size={13} color="var(--frost)" /> : null}
                   </td>
                   <td style={{ textAlign: "right", cursor: "pointer" }} onClick={() => onEdit(m)}>
                     <Pencil size={13} color="var(--steel-dim)" />
@@ -541,8 +540,8 @@ export function LeaversTab({ members, retentionDays, onReactivate, onPurgeNow, o
 
   return (
     <div>
-      <div className="wsc-card" style={{ marginBottom: 14, fontSize: 13, color: "var(--steel)" }}>
-        Members marked &quot;Left alliance&quot; stay here for <b>{retentionDays} days</b> after leaving, then are automatically purged on the next load.
+      <div style={{ marginBottom: 10, fontSize: 12.5, color: "var(--steel-dim)" }}>
+        Auto-purges {retentionDays} days after leaving · configurable in Settings.
       </div>
       <div className="wsc-card" style={{ padding: 0, overflow: "hidden" }}>
         {leavers.length === 0 ? (
@@ -582,7 +581,7 @@ export function LeaversTab({ members, retentionDays, onReactivate, onPurgeNow, o
                         <RoleBadge label={m.customRole} />
                       </td>
                       <td style={{ fontFamily: "var(--font-mono)" }}>
-                        <TenureLabel joinDate={m.joinDate} endDate={m.leftDate} />
+                        <TenureLabel joinDate={effectiveJoinDate(m)} endDate={m.leftDate} />
                       </td>
                       <td style={{ color: "var(--steel)" }}>{fmtDate(m.leftDate)}</td>
                       <td

@@ -27,7 +27,7 @@ import { formatCanyonDiscord, formatCustomDiscord, formatFoundryDiscord } from "
 import { FOUNDRY_PNG_THEME_OPTIONS, renderCanyonPngBlob, renderFoundryPngBlob } from "../../lib/pngExports.js";
 import { LabyrinthContext } from "../../context/AppContexts.jsx";
 import { PoolPanel, SeatPicker } from "../common/SeatPicker.jsx";
-import { EmptyState, Modal } from "../common/UI.jsx";
+import { ActionMenu, EmptyState, Modal } from "../common/UI.jsx";
 
 function AssignmentModal({ onClose, onSave, events, canyonAssignments, foundryAssignments }) {
   const [type, setType] = useState("canyon");
@@ -265,37 +265,55 @@ function CanyonEditor({
           >
             <Sparkles size={13} color="var(--frost)" /> Auto-fill by Labyrinth
           </button>
+          <ActionMenu
+            label="Share"
+            icon={<Send size={13} />}
+            items={[
+              {
+                label: "Send to Discord",
+                icon: <Send size={13} color="var(--frost)" />,
+                onClick: () =>
+                  onSendDiscord?.({
+                    title: assignment.name || "Canyon Clash",
+                    category: "canyon",
+                    hasImage: true,
+                    defaultMode: "both",
+                    defaultText: formatCanyonDiscord(assignment, members),
+                    buildPngBlob: () => renderCanyonPngBlob(assignment, members, allianceName),
+                  }),
+              },
+              {
+                label: "Copy Discord text",
+                icon: <Copy size={13} />,
+                onClick: () => onCopyDiscord(formatCanyonDiscord(assignment, members)),
+              },
+            ]}
+          />
+          <ActionMenu
+            label="Export"
+            icon={<Download size={13} />}
+            variant="primary"
+            items={[
+              {
+                label: "Export Excel (.xlsx)",
+                icon: <Download size={13} />,
+                onClick: onExport,
+              },
+              {
+                label: "Export PNG graphic",
+                icon: <ImageIcon size={13} />,
+                onClick: onExportPng,
+              },
+            ]}
+          />
           <button
-            className="wsc-btn wsc-btn-sm"
-            onClick={() => onCopyDiscord(formatCanyonDiscord(assignment, members))}
+            type="button"
+            className="wsc-btn wsc-btn-sm wsc-btn-icon wsc-btn-danger"
+            onClick={onDelete}
+            title="Delete plan"
+            aria-label="Delete plan"
           >
-            <Copy size={13} /> Copy Discord
-          </button>
-          <button
-            className="wsc-btn wsc-btn-sm"
-            style={{ borderColor: "var(--frost-border)", color: "var(--frost)" }}
-            onClick={() =>
-              onSendDiscord?.({
-                title: assignment.name || "Canyon Clash",
-                category: "canyon",
-                hasImage: true,
-                defaultMode: "both",
-                defaultText: formatCanyonDiscord(assignment, members),
-                buildPngBlob: () => renderCanyonPngBlob(assignment, members, allianceName),
-              })
-            }
-            title="Push graphic and/or lineup directly to a connected Discord channel"
-          >
-            <Send size={13} /> Send to Discord
-          </button>
-          <button className="wsc-btn wsc-btn-sm" onClick={onExportPng} title="Download a high-res PNG lineup graphic for Discord">
-            <ImageIcon size={13} /> Export PNG
-          </button>
-          <button className="wsc-btn wsc-btn-sm wsc-btn-danger" onClick={onDelete}>
-            <Trash2 size={12} /> Delete
-          </button>
-          <button className="wsc-btn wsc-btn-primary" onClick={onExport}>
-            <Download size={13} /> Export Excel
+            <Trash2 size={13} />
           </button>
         </div>
       </div>
@@ -538,58 +556,90 @@ function FoundryEditor({
           >
             {hiddenCount > 0 ? <EyeOff size={13} /> : <Eye size={13} />} Buildings ({visibleBuildings.length}/{FOUNDRY_BUILDINGS.length})
           </button>
+          <ActionMenu
+            label="Share"
+            icon={<Send size={13} />}
+            items={[
+              {
+                label: "Send to Discord",
+                icon: <Send size={13} color="var(--frost)" />,
+                onClick: () =>
+                  onSendDiscord?.({
+                    title: assignment.name || `Foundry ${assignment.legion || "LG1"}`,
+                    category: "foundry",
+                    hasImage: true,
+                    defaultMode: "both",
+                    defaultText: formatFoundryDiscord(assignment, members),
+                    themeOptions: FOUNDRY_PNG_THEME_OPTIONS,
+                    defaultTheme: pngTheme,
+                    onThemeChange: updatePngTheme,
+                    buildPngBlob: (tKey) => renderFoundryPngBlob(assignment, members, allianceName, tKey || pngTheme),
+                  }),
+              },
+              {
+                label: "Copy Discord text",
+                icon: <Copy size={13} />,
+                onClick: () => onCopyDiscord(formatFoundryDiscord(assignment, members)),
+              },
+            ]}
+          />
+          <ActionMenu
+            label="Export"
+            icon={<Download size={13} />}
+            variant="primary"
+          >
+            {(close) => (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="wsc-menu-item"
+                  onClick={() => {
+                    close();
+                    onExport();
+                  }}
+                >
+                  <span className="wsc-menu-item-icon"><Download size={13} /></span>
+                  <span>Export Excel (.xlsx)</span>
+                </button>
+                <div className="wsc-menu-sep" />
+                <div className="wsc-menu-label">PNG Theme</div>
+                <div style={{ display: "flex", gap: 4, padding: "2px 8px 6px" }}>
+                  {FOUNDRY_PNG_THEME_OPTIONS.map((o) => (
+                    <button
+                      key={o.id}
+                      type="button"
+                      className={`wsc-chip ${pngTheme === o.id ? "active" : ""}`}
+                      style={{ flex: 1, justifyContent: "center", fontSize: 11, padding: "4px 6px" }}
+                      onClick={() => updatePngTheme(o.id)}
+                    >
+                      {o.label.split(" ")[0]}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="wsc-menu-item"
+                  onClick={() => {
+                    close();
+                    onExportPng(pngTheme);
+                  }}
+                >
+                  <span className="wsc-menu-item-icon"><ImageIcon size={13} /></span>
+                  <span>Export PNG graphic</span>
+                </button>
+              </>
+            )}
+          </ActionMenu>
           <button
-            className="wsc-btn wsc-btn-sm"
-            onClick={() => onCopyDiscord(formatFoundryDiscord(assignment, members))}
+            type="button"
+            className="wsc-btn wsc-btn-sm wsc-btn-icon wsc-btn-danger"
+            onClick={onDelete}
+            title="Delete plan"
+            aria-label="Delete plan"
           >
-            <Copy size={13} /> Copy Discord
-          </button>
-          <button
-            className="wsc-btn wsc-btn-sm"
-            style={{ borderColor: "var(--frost-border)", color: "var(--frost)" }}
-            onClick={() =>
-              onSendDiscord?.({
-                title: assignment.name || `Foundry ${assignment.legion || "LG1"}`,
-                category: "foundry",
-                hasImage: true,
-                defaultMode: "both",
-                defaultText: formatFoundryDiscord(assignment, members),
-                themeOptions: FOUNDRY_PNG_THEME_OPTIONS,
-                defaultTheme: pngTheme,
-                onThemeChange: updatePngTheme,
-                buildPngBlob: (tKey) => renderFoundryPngBlob(assignment, members, allianceName, tKey || pngTheme),
-              })
-            }
-            title="Push graphic and/or lineup directly to a connected Discord channel"
-          >
-            <Send size={13} /> Send to Discord
-          </button>
-          <select
-            className="wsc-select"
-            style={{ width: "auto", padding: "5px 8px", fontSize: 12 }}
-            value={pngTheme}
-            onChange={(e) => updatePngTheme(e.target.value)}
-            title="Choose Foundry PNG theme"
-            aria-label="Foundry PNG theme"
-          >
-            {FOUNDRY_PNG_THEME_OPTIONS.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-          <button
-            className="wsc-btn wsc-btn-sm"
-            onClick={() => onExportPng(pngTheme)}
-            title="Download a high-res PNG lineup graphic for Discord"
-          >
-            <ImageIcon size={13} /> Export PNG
-          </button>
-          <button className="wsc-btn wsc-btn-sm wsc-btn-danger" onClick={onDelete}>
-            <Trash2 size={12} /> Delete
-          </button>
-          <button className="wsc-btn wsc-btn-primary" onClick={onExport}>
-            <Download size={13} /> Export Excel
+            <Trash2 size={13} />
           </button>
         </div>
       </div>
@@ -1253,33 +1303,40 @@ function CustomEditor({ assignment, members, growth, onChangeTeams, onExport, on
         <button className="wsc-btn wsc-btn-sm" onClick={onBack}>
           &larr; Back to plans
         </button>
-        <div style={{ display: "flex", gap: 8 }}>
-          <button
-            className="wsc-btn wsc-btn-sm"
-            onClick={() => onCopyDiscord(formatCustomDiscord(assignment, members))}
-          >
-            <Copy size={13} /> Copy Discord
-          </button>
-          <button
-            className="wsc-btn wsc-btn-sm"
-            style={{ borderColor: "var(--frost-border)", color: "var(--frost)" }}
-            onClick={() =>
-              onSendDiscord?.({
-                title: assignment.name || "Custom Battle Plan",
-                category: "custom",
-                hasImage: false,
-                defaultText: formatCustomDiscord(assignment, members),
-              })
-            }
-            title="Push this plan directly to a connected Discord channel"
-          >
-            <Send size={13} /> Send to Discord
-          </button>
-          <button className="wsc-btn wsc-btn-sm wsc-btn-danger" onClick={onDelete}>
-            <Trash2 size={12} /> Delete
-          </button>
-          <button className="wsc-btn wsc-btn-primary" onClick={onExport}>
+        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <ActionMenu
+            label="Share"
+            icon={<Send size={13} />}
+            items={[
+              {
+                label: "Send to Discord",
+                icon: <Send size={13} color="var(--frost)" />,
+                onClick: () =>
+                  onSendDiscord?.({
+                    title: assignment.name || "Custom Battle Plan",
+                    category: "custom",
+                    hasImage: false,
+                    defaultText: formatCustomDiscord(assignment, members),
+                  }),
+              },
+              {
+                label: "Copy Discord text",
+                icon: <Copy size={13} />,
+                onClick: () => onCopyDiscord(formatCustomDiscord(assignment, members)),
+              },
+            ]}
+          />
+          <button className="wsc-btn wsc-btn-sm wsc-btn-primary" onClick={onExport}>
             <Download size={13} /> Export Excel
+          </button>
+          <button
+            type="button"
+            className="wsc-btn wsc-btn-sm wsc-btn-icon wsc-btn-danger"
+            onClick={onDelete}
+            title="Delete plan"
+            aria-label="Delete plan"
+          >
+            <Trash2 size={13} />
           </button>
         </div>
       </div>

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, CheckCircle2, Download, KeyRound, RefreshCw, RotateCcw, Save, Settings, Shield, Zap } from "lucide-react";
-import { fmtNum, fmtPower, todayStr } from "../../lib/formatters.js";
+import { fmtDateTime, fmtNum, fmtPower, todayStr } from "../../lib/formatters.js";
 import {
   decodeWosTroops,
   formatAgeLabel,
@@ -17,6 +17,7 @@ export function WosSyncModal({
   growth,
   onApply,
   onUndo,
+  onStatsSynced,
   onExportBackup,
   onOpenSettings,
   onClose,
@@ -186,6 +187,7 @@ export function WosSyncModal({
         });
       }
       await upsertCombatStatsBatch(upserts);
+      onStatsSynced?.();
       setStatusMsg(
         `Saved combat power breakdowns (Hero Gear, Chief Gear, Charms, Research, Pet, Expert) for ${upserts.length} members!`
       );
@@ -438,10 +440,17 @@ export function WosSyncModal({
               padding: "10px 14px",
             }}
           >
-            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, flexWrap: "wrap" }}>
               <KeyRound size={14} style={{ color: "var(--frost)" }} />
               <span>
                 Target: <strong style={{ fontFamily: "var(--font-mono)" }}>State {stateId} · [{allianceTag}]</strong>
+              </span>
+              <span style={{ color: "var(--steel-dim)" }}>·</span>
+              <span style={{ fontSize: 12, color: apiCfg.lastSyncedAt ? "var(--steel)" : "var(--steel-dim)" }}>
+                Last synced:{" "}
+                <strong style={{ fontFamily: "var(--font-mono)", color: apiCfg.lastSyncedAt ? "var(--frost)" : "var(--steel-dim)" }}>
+                  {apiCfg.lastSyncedAt ? fmtDateTime(apiCfg.lastSyncedAt) : "Not synced yet"}
+                </strong>
               </span>
             </div>
             <div style={{ fontSize: 12, color: "var(--steel-dim)", fontFamily: "var(--font-mono)" }}>
@@ -524,7 +533,7 @@ export function WosSyncModal({
                   1. Sync Roster, Troops, Gear &amp; Hive (~100 req)
                 </div>
                 <div style={{ fontSize: 12, color: "var(--steel-dim)", lineHeight: 1.45 }}>
-                  Updates Game IDs, names (keeps old names as aliases), R1–R5 ranks, Power, Furnace, Labyrinth, T1–T12 / FC1–FC10 troops (keeps manual T12 skills), Arena heroes, Chief Gear, and live map coordinates. Shows a review diff before saving.
+                  Updates roster, ranks, power, furnace, Labyrinth, troops (keeps T12 skills), heroes, gear &amp; live coords with a review diff before saving.
                 </div>
               </div>
               <button
@@ -547,7 +556,12 @@ export function WosSyncModal({
                   2. Sync Combat Power Breakdown (~100 req)
                 </div>
                 <div style={{ fontSize: 12, color: "var(--steel-dim)", lineHeight: 1.45 }}>
-                  Updates Hero Gear, Chief Gear, Charms, Research, Pet, and Expert power totals (plus state ranks) inside every Member Profile Drawer. Run 1 minute after Step 1 so both stay inside the free burst limit.
+                  Updates Hero Gear, Chief Gear, Charms, Research, Pet &amp; Expert power totals in each Member Drawer.
+                  {apiCfg.lastStatsSyncedAt && (
+                    <span style={{ display: "inline-block", marginLeft: 6, color: "var(--frost)", fontFamily: "var(--font-mono)", fontSize: 11 }}>
+                      Last updated: {fmtDateTime(apiCfg.lastStatsSyncedAt)}
+                    </span>
+                  )}
                 </div>
               </div>
               <button

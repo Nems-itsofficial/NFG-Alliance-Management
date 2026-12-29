@@ -17,6 +17,22 @@ export const fmtShortDate = (d) => {
   return dt.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 };
 
+export const fmtDateTime = (iso) => {
+  if (!iso) return "—";
+  const dt = new Date(iso);
+  if (isNaN(dt)) return String(iso);
+  return dt.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+};
+
+export const effectiveJoinDate = (member) => member?.joinDate || member?.createdAt || "";
+
+export const displayEventLabel = (val) => (val === "Tyrant Battle" ? "Frost Dragon Tyrant" : val);
+
 export const daysAgo = (d) => {
   if (!d) return Infinity;
   const dt = new Date(d + "T00:00:00");

@@ -24,9 +24,9 @@ export const CLASS_COLORS = {
 export const SKILL_LABELS = ["No skill", "1st skill", "2nd skill", "3rd skill"];
 export const SKILL_SUFFIX = ["", "I", "II", "III"];
 
-export const EVENT_TYPES = ["Foundry Battle", "Canyon Clash", "Tyrant Battle", "SvS Battle", "Custom"];
+export const EVENT_TYPES = ["Foundry Battle", "Canyon Clash", "Frost Dragon Tyrant", "SvS Battle", "Custom"];
 export const ROLE_EVENT_TYPES = new Set(["Foundry Battle", "Canyon Clash"]); // Joiner / Sub roles (30 / 10)
-export const STATE_EVENT_TYPES = new Set(["Tyrant Battle", "SvS Battle"]);   // State-wide events: heavier weights
+export const STATE_EVENT_TYPES = new Set(["Frost Dragon Tyrant", "Tyrant Battle", "SvS Battle"]);   // State-wide events: heavier weights
 
 export const DURATION_LABELS = {
   full: "Full",
@@ -85,7 +85,7 @@ export const FOUNDRY_DEFAULT_META = {
   garrisonRatio: "50/15/35",
   rallyLead: "Hervor/Karol/Rufus",
   rallyJoiners: ["Bradley", "Hendrick", "Blachett", "Jessi"],
-  garrisonLead: "Karol/Lloydl/Ligeia",
+  garrisonLead: "Karol/Lloyd/Ligeia",
   garrisonJoiners: ["Bradley", "Patrick", "Blachett", "Gatot"],
   generalNotice:
     "If you are not on any of the tables and you are still registered, write to Death. Please join the Discord call and follow the R4's instructions at all times. Failure to heed the instructions may result in penalties in subsequent foundries.",
@@ -346,8 +346,7 @@ export const NEON_COLORS = ["#39FF88", "#00E5FF", "#FF3EC8", "#FFD23F", "#B14EFF
 
 export const ROSTER_COLS = [
   { key: "role", label: "Role", width: 140, align: "center" },
-  { key: "power", label: "Power", width: 120, align: "right" },
-  { key: "joined", label: "Joined", width: 120, align: "center" },
-  { key: "tenure", label: "Tenure", width: 96, align: "center" },
+  { key: "power", label: "Power", width: 115, align: "right" },
+  { key: "tenure", label: "Tenure", width: 105, align: "center" },
   { key: "last", label: "Last activity", width: 126, align: "center" },
 ];

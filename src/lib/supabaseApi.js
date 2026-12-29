@@ -9,6 +9,7 @@ export const rowToMember = (r) => ({
   customRole: r.custom_role || "",
   joinDate: r.join_date || "",
   leftDate: r.left_date || "",
+  createdAt: r.created_at ? String(r.created_at).slice(0, 10) : "",
   notes: r.notes || "",
   aliases: Array.isArray(r.aliases) ? r.aliases : [],
 });

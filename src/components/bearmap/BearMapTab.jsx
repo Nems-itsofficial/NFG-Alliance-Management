@@ -67,7 +67,7 @@ import { exportBearMapPng, renderBearMapPngBlob } from "../../lib/pngExports.js"
 import { exportBearMapExcel } from "../../lib/excelExports.js";
 import { fmtDate, fmtPower, matchesSearch, todayStr, uid } from "../../lib/formatters.js";
 import { LabyrinthContext } from "../../context/AppContexts.jsx";
-import { EmptyState, Modal } from "../common/UI.jsx";
+import { ActionMenu, EmptyState, Modal } from "../common/UI.jsx";
 
 function NewBearMapModal({ onClose, onCreate, bearMaps }) {
   const [name, setName] = useState("NFG Main Hive — State 713");
@@ -1271,7 +1271,7 @@ function BearMapEditor({
       const statsList = await fetchAllCombatStats();
       const withCoords = statsList.filter((s) => s.mapX != null && s.mapY != null);
       if (withCoords.length === 0) {
-        notify("No live hive coordinates synced yet. Run Sync from Game in Player Data first.", "info");
+        notify("No live hive coordinates synced yet. Run Game Sync in Player Data first.", "info");
         return;
       }
       const plan = planLiveHiveSync(config, statsList, members);
@@ -1386,21 +1386,27 @@ function BearMapEditor({
             >
               <Shield size={12} /> Territory
             </button>
-            <button type="button" className="wsc-btn wsc-btn-sm" onClick={handleExportPng} title="Export high-DPI PNG graphic">
-              <ImageIcon size={13} /> PNG
-            </button>
-            <button type="button" className="wsc-btn wsc-btn-sm" onClick={handleExportExcel} title="Export Excel coordinate sheet (.xlsx)">
-              <Download size={13} /> Excel
-            </button>
-            <button
-              type="button"
-              className="wsc-btn wsc-btn-sm"
-              style={{ borderColor: "var(--frost-border)", color: "var(--frost)" }}
-              onClick={handlePushDiscord}
-              title="Send Bear Map graphic directly to Discord"
-            >
-              <Send size={13} /> Discord
-            </button>
+            <ActionMenu
+              label="Share / Export"
+              icon={<Download size={13} />}
+              items={[
+                {
+                  label: "Send to Discord",
+                  icon: <Send size={13} color="var(--frost)" />,
+                  onClick: handlePushDiscord,
+                },
+                {
+                  label: "Export PNG graphic",
+                  icon: <ImageIcon size={13} />,
+                  onClick: handleExportPng,
+                },
+                {
+                  label: "Export Excel (.xlsx)",
+                  icon: <Download size={13} />,
+                  onClick: handleExportExcel,
+                },
+              ]}
+            />
             {dirty && (
               <button className="wsc-btn wsc-btn-sm wsc-btn-primary" onClick={handleSave} disabled={saving}>
                 <Save size={13} /> {saving ? "Saving…" : "Save"}
@@ -1459,7 +1465,7 @@ function BearMapEditor({
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
               <button className="wsc-btn wsc-btn-sm" onClick={onOpenProfiles} title="Set trap preferences & Bear rally scores">
-                <Sliders size={13} /> Trap Prefs &amp; Scores
+                <Sliders size={13} /> Trap Prefs
               </button>
               <button
                 type="button"
@@ -1509,11 +1515,9 @@ function BearMapEditor({
             </div>
           </div>
 
-          {/* Edit Toolbar with 3-State Lock Control */}
-          <div
-            className="wsc-card"
-            style={{ padding: "9px 14px", display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}
-          >
+          {/* Combined Edit Toolbar + Trap Filter Bar (saves vertical canvas space) */}
+          <div className="wsc-card" style={{ padding: "8px 14px", display: "flex", flexDirection: "column", gap: 8 }}>
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
             <button className={`wsc-chip ${tool === "select" ? "active" : ""}`} onClick={() => setTool("select")}>
               <MousePointer size={12} /> Select
             </button>
@@ -1612,10 +1616,16 @@ function BearMapEditor({
             </div>
           </div>
 
-          {/* Trap Filter Pills + Jump-to-Player Bar (Edit Mode) */}
+          {/* Trap Filter Pills + Jump-to-Player Row */}
           <div
-            className="wsc-card"
-            style={{ padding: "8px 14px", display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}
+            style={{
+              paddingTop: 8,
+              borderTop: "1px solid var(--border-soft)",
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              gap: 6,
+            }}
           >
             <button className={`wsc-chip ${trapFilter === "ALL" ? "active" : ""}`} onClick={() => setTrapFilter("ALL")}>
               ALL
@@ -1652,6 +1662,7 @@ function BearMapEditor({
                 </option>
               ))}
             </select>
+          </div>
           </div>
         </>
       )}
@@ -2273,7 +2284,7 @@ export default function BearMapTab({
                 <MapIcon size={17} color="var(--frost)" /> Bear Trap Hive Maps
               </div>
               <div style={{ fontSize: 12.5, color: "var(--steel-dim)", marginTop: 3 }}>
-                Supports NFG&apos;s State 713 multi-trap hive (BT1–BT3) plus separate linked maps (e.g. BT4) — powered by shared Trap Preferences &amp; Bear Rally Scores.
+                Multi-trap hive layouts powered by your live roster &amp; Trap Preferences.
               </div>
             </div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>

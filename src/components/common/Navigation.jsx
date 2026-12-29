@@ -4,8 +4,12 @@ import {
   ChevronRight,
   ClipboardList,
   LayoutDashboard,
+  LogOut,
   Map as MapIcon,
+  Moon,
+  Settings,
   Snowflake,
+  Sun,
   TrendingUp,
   UserX,
   Users,
@@ -38,7 +42,19 @@ export function BottomNav({ tab, setTab, leaverCount }) {
   );
 }
 
-export function Sidebar({ tab, setTab, allianceName, leaderName, leaverCount, collapsed, onToggleCollapse }) {
+export function Sidebar({
+  tab,
+  setTab,
+  allianceName,
+  leaderName,
+  leaverCount,
+  collapsed,
+  onToggleCollapse,
+  theme = "dark",
+  onToggleTheme,
+  onOpenSettings,
+  onSignOut,
+}) {
   const commandItems = [
     { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
     { id: "roster", label: "Roster", icon: Users },
@@ -84,6 +100,44 @@ export function Sidebar({ tab, setTab, allianceName, leaderName, leaverCount, co
       {commandItems.map(renderBtn)}
       <div className="wsc-nav-section">Operations</div>
       {opsItems.map(renderBtn)}
+      <div className="wsc-side-footer">
+        {onOpenSettings && (
+          <button
+            type="button"
+            className="wsc-nav-btn"
+            onClick={onOpenSettings}
+            title={collapsed ? "Settings & Exports" : undefined}
+            aria-label="Settings & Exports"
+          >
+            <Settings size={16} />
+            <span className="wsc-nav-label">Settings &amp; Exports</span>
+          </button>
+        )}
+        {onToggleTheme && (
+          <button
+            type="button"
+            className="wsc-nav-btn"
+            onClick={onToggleTheme}
+            title={collapsed ? (theme === "day" ? "Switch to Dark mode" : "Switch to Day mode") : undefined}
+            aria-label={theme === "day" ? "Switch to Dark mode" : "Switch to Day mode"}
+          >
+            {theme === "day" ? <Moon size={16} /> : <Sun size={16} />}
+            <span className="wsc-nav-label">{theme === "day" ? "Dark mode" : "Day mode"}</span>
+          </button>
+        )}
+        {onSignOut && (
+          <button
+            type="button"
+            className="wsc-nav-btn"
+            onClick={onSignOut}
+            title={collapsed ? "Sign out" : undefined}
+            aria-label="Sign out"
+          >
+            <LogOut size={16} />
+            <span className="wsc-nav-label">Sign out</span>
+          </button>
+        )}
+      </div>
       {onToggleCollapse && (
         <button
           type="button"

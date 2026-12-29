@@ -3,6 +3,7 @@ import { Check, CheckCheck, Pencil, Plus, Save, Search, Trash2, Users, X } from 
 import { DURATION_LABELS, EVENT_TYPES } from "../../lib/constants.js";
 import {
   detectLegion,
+  displayEventLabel,
   fmtDate,
   matchesSearch,
   planTypeOf,
@@ -55,7 +56,7 @@ export function EventModal({ onClose, onSave, canyonAssignments, foundryAssignme
             className="wsc-input"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. Fishing tournament"
+            placeholder="e.g. Alliance Mobilization or Crazy Joe"
           />
         </div>
       )}
@@ -110,7 +111,7 @@ export function EventModal({ onClose, onSave, canyonAssignments, foundryAssignme
         </div>
         <div style={{ fontSize: 12, color: "var(--steel-dim)", marginTop: 6 }}>
           {mode === "score"
-            ? "Log a numeric score per member — good for SvS Battle or Tyrant Battle."
+            ? "Log a numeric score per member — good for SvS Battle or Frost Dragon Tyrant."
             : "Track who attended and whether they stayed the full time — good for Foundry Battle or Canyon Clash."}
         </div>
       </div>
@@ -370,7 +371,7 @@ export function EventDetail({
   };
 
   return (
-    <Modal title={`${event.name}${event.session ? ` · ${event.session}` : ""} — ${fmtDate(event.date)}`} onClose={onClose} wide>
+    <Modal title={`${displayEventLabel(event.name)}${event.session ? ` · ${event.session}` : ""} — ${fmtDate(event.date)}`} onClose={onClose} wide>
       <div
         style={{
           display: "flex",
@@ -635,10 +636,13 @@ export function EventDetail({
 export function EventsTab({ events, participation, onOpenEvent }) {
   const [filter, setFilter] = useState("all");
   const sorted = [...events]
-    .filter((e) => filter === "all" || e.type === filter)
+    .filter((e) => filter === "all" || displayEventLabel(e.type) === filter)
     .sort((a, b) => b.date.localeCompare(a.date));
   const finalSet = attendedEventIds(participation);
   const today = todayStr();
+
+  const shortTabLabel = (t) =>
+    t === "Frost Dragon Tyrant" ? "Frost Dragon" : t.replace(" Battle", "").replace(" Clash", "");
 
   return (
     <div>
@@ -648,10 +652,11 @@ export function EventsTab({ events, participation, onOpenEvent }) {
             All ({events.length})
           </button>
           {EVENT_TYPES.map((t) => {
-            const count = events.filter((e) => e.type === t).length;
+            const count = events.filter((e) => displayEventLabel(e.type) === t).length;
+            if (count === 0 && filter !== t) return null;
             return (
               <button key={t} className={`wsc-tab ${filter === t ? "active" : ""}`} onClick={() => setFilter(t)}>
-                {t.replace(" Battle", "").replace(" Clash", "")} {count > 0 ? `(${count})` : ""}
+                {shortTabLabel(t)} ({count})
               </button>
             );
           })}
@@ -695,7 +700,7 @@ export function EventsTab({ events, participation, onOpenEvent }) {
                     <tr key={ev.id} style={{ cursor: "pointer" }} onClick={() => onOpenEvent(ev)}>
                       <td style={{ color: "var(--steel)" }}>{fmtDate(ev.date)}</td>
                       <td style={{ fontWeight: 600 }}>
-                        {ev.name}
+                        {displayEventLabel(ev.name)}
                         <ModeBadge mode={ev.mode} />
                       </td>
                       <td style={{ color: "var(--steel-dim)" }}>{ev.session || "—"}</td>

@@ -1,7 +1,7 @@
 import { useContext, useEffect, useMemo, useState } from "react";
 import { CalendarDays, Flame, MapPin, Pencil, RefreshCw, Shield, Sparkles, Swords, TrendingUp, X } from "lucide-react";
 import { CLASSES, CLASS_COLORS, DURATION_LABELS } from "../../lib/constants.js";
-import { fcLabel, fmtDate, fmtNum, fmtPower, tierLabel } from "../../lib/formatters.js";
+import { effectiveJoinDate, fcLabel, fmtDate, fmtNum, fmtPower, tierLabel } from "../../lib/formatters.js";
 import { breakdownParts } from "../../lib/reliability.js";
 import { fetchMemberCombatStats, upsertCombatStatsBatch } from "../../lib/supabaseApi.js";
 import { computeCombatPower, formatAgeLabel, invokeWosSync, normalizeWosMember } from "../../lib/wosSync.js";
@@ -109,6 +109,7 @@ export function MemberDrawer({
 
   if (!member) return null;
 
+  const effJoin = effectiveJoinDate(member);
   const ps = combat?.powerStats || {};
   const combatPowerTotal = computeCombatPower(ps);
   const nowSec = Math.floor(Date.now() / 1000);
@@ -141,8 +142,13 @@ export function MemberDrawer({
               <h3 style={{ margin: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{member.name}</h3>
             </div>
             <div style={{ fontSize: 12, color: "var(--steel-dim)", marginTop: 4, fontFamily: "var(--font-mono)" }}>
-              {member.gameId ? `ID ${member.gameId}` : "No Game ID"} · Tenure{" "}
-              <TenureLabel joinDate={member.joinDate} endDate={member.leftDate || null} />
+              {member.gameId ? `ID ${member.gameId}` : "No Game ID"}
+              {effJoin ? (
+                <>
+                  {" · Tenure "}
+                  <TenureLabel joinDate={effJoin} endDate={member.leftDate || null} />
+                </>
+              ) : null}
             </div>
           </div>
           <button className="wsc-btn wsc-btn-icon" onClick={onClose} aria-label="Close drawer">
@@ -198,7 +204,7 @@ export function MemberDrawer({
               {lab ? `#${lab.rank}` : "—"}
             </div>
             <div style={{ fontSize: 11, color: "var(--steel-dim)", marginTop: 2 }}>
-              {lab ? `Score ${fmtNum(lab.score)}` : "Not imported"}
+              {lab ? `Score ${fmtNum(lab.score)}` : "Not synced"}
             </div>
           </div>
         </div>
