@@ -400,6 +400,24 @@ export async function fetchAllCombatStats() {
   return (data || []).map(rowToCombatStats);
 }
 
+export async function fetchLiveHiveRows() {
+  const { data, error } = await supabase
+    .from("member_combat_stats")
+    .select("member_id, chief_id, map_x, map_y, kills, vip, shield_endtime, burn_endtime, synced_at");
+  if (error) return [];
+  return (data || []).map((r) => ({
+    memberId: r.member_id,
+    chiefId: r.chief_id || "",
+    mapX: r.map_x ?? null,
+    mapY: r.map_y ?? null,
+    kills: r.kills ?? null,
+    vip: r.vip ?? null,
+    shieldEndtime: r.shield_endtime ?? null,
+    burnEndtime: r.burn_endtime ?? null,
+    syncedAt: r.synced_at || "",
+  }));
+}
+
 export async function upsertCombatStatsBatch(rows) {
   if (!Array.isArray(rows) || rows.length === 0) return [];
   const saved = [];

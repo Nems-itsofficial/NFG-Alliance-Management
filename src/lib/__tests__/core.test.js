@@ -37,6 +37,7 @@ import {
   BEAR_SORT_KEYS,
   LOCK_MODES,
   autoFillBearMap,
+  buildLiveHiveConfig,
   buildOccupancyMap,
   buildPresetConfig,
   buildTrapPrefOptions,
@@ -44,6 +45,7 @@ import {
   cityMatchesTrapFilter,
   compareMembersForBear,
   expandBearMapGrid,
+  formatBearMovesDiscord,
   formatGameXY,
   gameXYToTile,
   getNfg713Slots,
@@ -53,6 +55,7 @@ import {
   parseBearProfilePaste,
   parseBearScore,
   planLiveHiveSync,
+  suggestBearMapMoves,
   tileKey,
 } from "../bearMap.js";
 import { clampViewport, computeFitViewport, computeTerritoryTiles, gridToScreen, screenToGrid } from "../bearCanvas.js";
@@ -1030,5 +1033,72 @@ describe("whiteout stats api helpers, failsafes & live hive sync", () => {
     expect(plan.outOfBounds).toHaveLength(1);
     expect(plan.config.cities.find((c) => c.memberId === "m1")).toMatchObject({ x: 9, y: 5 });
     expect(plan.config.cities.find((c) => c.memberId === "m2")).toMatchObject({ x: 21, y: 5 });
+  });
+
+  it("auto-frames Live Hive with <=40-tile outlier cutoff and isolates faraway roamers", () => {
+    const base = buildPresetConfig("nfg_713");
+    const members = [
+      { id: "m1", name: "Core", status: "active", rank: "R4" },
+      { id: "m2", name: "Tail", status: "active", rank: "R2" },
+      { id: "m3", name: "Roamer", status: "active", rank: "R4" },
+    ];
+    const hive = buildLiveHiveConfig(
+      base,
+      [
+        { memberId: "m1", mapX: 542, mapY: 431 },
+        { memberId: "m2", mapX: 522, mapY: 399 }, // tail member inside 40-tile radius
+        { memberId: "m3", mapX: 600, mapY: 580 }, // far away outlier
+      ],
+      members,
+      { maxRadius: 40, pad: 2 }
+    );
+    expect(hive.inFrameCount).toBe(2);
+    expect(hive.awayMembers).toHaveLength(1);
+    expect(hive.awayMembers[0].name).toBe("Roamer");
+    expect(hive.config.width).toBeGreaterThan(base.width);
+    expect(hive.config.width).toBeLessThanOrEqual(52);
+    expect(hive.config.height).toBeGreaterThan(base.height);
+    expect(hive.config.height).toBeLessThanOrEqual(52);
+    // Verify calibrated game coords of core member stay exact after expansion
+    const c1 = hive.config.cities.find((c) => c.memberId === "m1");
+    expect(formatGameXY(c1.x, c1.y, hive.config)).toBe("X:542 Y:431");
+  });
+
+  it("suggests trap-aligned moves and formats Discord move summary cleanly", () => {
+    const base = buildPresetConfig("nfg_713");
+    const members = [
+      { id: "m1", name: "TopRally", status: "active", rank: "R4" },
+      { id: "m2", name: "Filler", status: "active", rank: "R2" },
+    ];
+    const growth = [
+      { memberId: "m1", power: 2_000_000_000 },
+      { memberId: "m2", power: 800_000_000 },
+    ];
+    const bearProfiles = [
+      { memberId: "m1", primaryTrap: "BT1", rallyScore: 10_000_000_000 },
+      { memberId: "m2", primaryTrap: "BT2", rallyScore: 1_000_000_000 },
+    ];
+    // Place TopRally far from BT1 (over by BT2 corner)
+    const live = buildLiveHiveConfig(
+      base,
+      [
+        { memberId: "m1", mapX: 534, mapY: 422 },
+        { memberId: "m2", mapX: 554, mapY: 431 },
+      ],
+      members,
+      { maxRadius: 40, pad: 2 }
+    );
+    const res = suggestBearMapMoves({
+      liveConfig: live.config,
+      baseConfig: base,
+      members,
+      growth,
+      labyrinthRanks: {},
+      bearProfiles,
+      maxSuggestions: 10,
+    });
+    expect(res.suggestions.length).toBeGreaterThanOrEqual(1);
+    const msg = formatBearMovesDiscord(res.suggestions, "NFG Live Hive");
+    expect(msg).toContain("TopRally");
   });
 });

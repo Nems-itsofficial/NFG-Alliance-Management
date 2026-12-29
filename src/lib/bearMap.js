@@ -985,3 +985,405 @@ export function parseBearProfilePaste(text, members, trapsConfig = []) {
 
   return { matched, unmatched };
 }
+
+/**
+ * Builds an auto-framed Live Hive map config from synced member_combat_stats rows.
+ * Expands the base hive frame up to `maxRadius` tiles around traps so nearby edge/tail
+ * cities appear automatically while faraway roamers (e.g. Sunfire Castle) are listed
+ * in `awayMembers` instead of zooming out the map.
+ */
+export function buildLiveHiveConfig(
+  baseConfig,
+  liveHiveRows,
+  members,
+  { maxRadius = 40, pad = 2 } = {}
+) {
+  const base = normalizeConfig(baseConfig || buildPresetConfig("nfg_713"));
+  const activeMembers = (members || []).filter((m) => m.status !== "left");
+  const statsByMember = {};
+  (liveHiveRows || []).forEach((s) => {
+    if (s?.memberId) statsByMember[s.memberId] = s;
+  });
+
+  // Hive anchor in calibrated game coordinates (average of traps, or board center)
+  let anchorGX = base.originX + base.width / 2;
+  let anchorGY = base.originY - base.height / 2;
+  if (base.traps.length > 0) {
+    let sx = 0;
+    let sy = 0;
+    for (const t of base.traps) {
+      const pt = tileToGameXY(t.x + 1.5, t.y + 1.5, base);
+      sx += pt.x;
+      sy += pt.y;
+    }
+    anchorGX = sx / base.traps.length;
+    anchorGY = sy / base.traps.length;
+  }
+
+  const prevCityByMember = {};
+  base.cities.forEach((c) => {
+    if (c.memberId) prevCityByMember[c.memberId] = c;
+  });
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const inFrame = [];
+  const awayMembers = [];
+  const unpositionedMembers = [];
+  let shieldedCount = 0;
+  let burningCount = 0;
+
+  for (const m of activeMembers) {
+    const s = statsByMember[m.id];
+    if (!s || s.mapX == null || s.mapY == null) {
+      unpositionedMembers.push({ memberId: m.id, name: m.name, rank: m.rank });
+      continue;
+    }
+    const shielded = Boolean(s.shieldEndtime && s.shieldEndtime > nowSec);
+    const burning = Boolean(s.burnEndtime && s.burnEndtime > nowSec);
+    if (shielded) shieldedCount += 1;
+    if (burning) burningCount += 1;
+
+    const dist = Math.hypot(s.mapX - anchorGX, s.mapY - anchorGY);
+    if (dist <= maxRadius) {
+      const tile = gameXYToTile(s.mapX, s.mapY, base);
+      inFrame.push({
+        memberId: m.id,
+        mapX: s.mapX,
+        mapY: s.mapY,
+        tile,
+        shielded,
+        burning,
+        vip: s.vip ?? null,
+        kills: s.kills ?? null,
+        syncedAt: s.syncedAt || "",
+      });
+    } else {
+      awayMembers.push({
+        memberId: m.id,
+        name: m.name,
+        rank: m.rank,
+        mapX: s.mapX,
+        mapY: s.mapY,
+        dist: Math.round(dist),
+        shielded,
+        burning,
+      });
+    }
+  }
+
+  // Expand frame symmetrically around traps + in-frame cities while preserving game calibration
+  let expanded = base;
+  if (inFrame.length > 0) {
+    let minGX = 0;
+    let maxGX = base.width;
+    let minGY = 0;
+    let maxGY = base.height;
+    for (const item of inFrame) {
+      if (item.tile.x - pad < minGX) minGX = item.tile.x - pad;
+      if (item.tile.x + 2 + pad > maxGX) maxGX = item.tile.x + 2 + pad;
+      if (item.tile.y - pad < minGY) minGY = item.tile.y - pad;
+      if (item.tile.y + 2 + pad > maxGY) maxGY = item.tile.y + 2 + pad;
+    }
+    const expandW = Math.max(0, -minGX);
+    const expandN = Math.max(0, -minGY);
+    const expandE = Math.max(0, maxGX - base.width);
+    const expandS = Math.max(0, maxGY - base.height);
+    if (expandW > 0) expanded = expandBearMapGrid(expanded, "west", expandW);
+    if (expandN > 0) expanded = expandBearMapGrid(expanded, "north", expandN);
+    if (expandE > 0) expanded = expandBearMapGrid(expanded, "east", expandE);
+    if (expandS > 0) expanded = expandBearMapGrid(expanded, "south", expandS);
+  }
+
+  const liveCities = [];
+  for (const item of inFrame) {
+    const t = gameXYToTile(item.mapX, item.mapY, expanded);
+    if (t.x < 0 || t.y < 0 || t.x + 2 > expanded.width || t.y + 2 > expanded.height) {
+      awayMembers.push({
+        memberId: item.memberId,
+        name: activeMembers.find((m) => m.id === item.memberId)?.name || "",
+        rank: activeMembers.find((m) => m.id === item.memberId)?.rank || "",
+        mapX: item.mapX,
+        mapY: item.mapY,
+        dist: Math.round(Math.hypot(item.mapX - anchorGX, item.mapY - anchorGY)),
+        shielded: item.shielded,
+        burning: item.burning,
+      });
+      continue;
+    }
+    const prev = prevCityByMember[item.memberId];
+    liveCities.push({
+      id: `live-${item.memberId}`,
+      x: t.x,
+      y: t.y,
+      memberId: item.memberId,
+      locked: Boolean(prev?.locked),
+      zone: prev?.zone || "",
+      shielded: item.shielded,
+      burning: item.burning,
+      vip: item.vip,
+      kills: item.kills,
+      syncedAt: item.syncedAt,
+    });
+  }
+
+  awayMembers.sort((a, b) => a.dist - b.dist);
+
+  return {
+    config: { ...expanded, cities: liveCities },
+    inFrameCount: liveCities.length,
+    awayMembers,
+    unpositionedMembers,
+    shieldedCount,
+    burningCount,
+    maxRadius,
+  };
+}
+
+/**
+ * Compares the Live Hive against an optimal multi-sort + trap-preference arrangement
+ * and returns the top highest-impact minimal moves & 2-way swaps (plus arrow overlays).
+ */
+export function suggestBearMapMoves({
+  liveConfig,
+  baseConfig,
+  members,
+  growth,
+  labyrinthRanks,
+  bearProfiles,
+  sortOrder,
+  maxSuggestions = 12,
+}) {
+  const liveCfg = normalizeConfig(liveConfig);
+  const optBase = normalizeConfig(baseConfig || liveConfig);
+  const activeMembers = (members || []).filter((m) => m.status !== "left");
+  const memberById = Object.fromEntries(activeMembers.map((m) => [m.id, m]));
+  const profileById = Object.fromEntries((bearProfiles || []).map((p) => [p.memberId, p]));
+  const growthById = Object.fromEntries((growth || []).map((g) => [g.memberId, g]));
+  const activeSort = Array.isArray(sortOrder) && sortOrder.length ? sortOrder : optBase.sortOrder;
+
+  if (optBase.traps.length === 0 || activeMembers.length === 0) {
+    return { suggestions: [], moveArrows: [], targetConfig: optBase, avgBeforeSec: 0, avgAfterSec: 0 };
+  }
+
+  const { config: targetConfig } = autoFillBearMap({
+    config: optBase,
+    members,
+    growth,
+    labyrinthRanks,
+    bearProfiles,
+    sortOrder: activeSort,
+    includeUnassigned: true,
+    keepUnlockedSlots: false,
+  });
+
+  const liveByMember = {};
+  liveCfg.cities.forEach((c) => {
+    if (c.memberId) liveByMember[c.memberId] = c;
+  });
+
+  const optByMember = {};
+  targetConfig.cities.forEach((c) => {
+    if (c.memberId) optByMember[c.memberId] = c;
+  });
+
+  const trapIds = new Set(optBase.traps.map((t) => t.id));
+  const trapLabel = (id) => optBase.traps.find((t) => t.id === id)?.label || id;
+
+  // Compute rank bonus from multi-sort order so strongest rallies prioritize first
+  const cmpCtx = { memberById, growthById, labyrinthRanks, profileById };
+  const rankedIds = activeMembers.map((m) => m.id).sort((a, b) => compareMembersForBear(a, b, activeSort, cmpCtx));
+  const rankBonusById = {};
+  rankedIds.forEach((id, idx) => {
+    rankBonusById[id] = Math.max(0, Math.round(25 * (1 - idx / Math.max(1, rankedIds.length))));
+  });
+
+  const nearestTrapId = (city, cfg) => cityMetrics({ ...city, zone: "" }, cfg).trapId;
+
+  let beforeSum = 0;
+  let beforeCnt = 0;
+  let afterSum = 0;
+  let afterCnt = 0;
+  const candidates = [];
+
+  for (const m of activeMembers) {
+    const optCity = optByMember[m.id];
+    if (!optCity) continue;
+    const curCity = liveByMember[m.id];
+    if (curCity?.locked) continue;
+
+    const pref = profileById[m.id] || {};
+    const p1 = pref.primaryTrap && trapIds.has(pref.primaryTrap) ? pref.primaryTrap : "";
+    const p2 = pref.secondaryTrap && trapIds.has(pref.secondaryTrap) ? pref.secondaryTrap : "";
+    const allowedPref = new Set([p1, p2].filter(Boolean));
+
+    const optGame = tileToGameXY(optCity.x, optCity.y, targetConfig);
+    const toTile = gameXYToTile(optGame.x, optGame.y, liveCfg);
+    const optM = cityMetrics(optCity, targetConfig);
+    const optTrap = nearestTrapId(optCity, targetConfig);
+    afterSum += optM.marchSec;
+    afterCnt += 1;
+
+    if (!curCity) {
+      if (optM.ring <= 3) {
+        candidates.push({
+          id: `in-${m.id}`,
+          kind: "bring_in",
+          memberId: m.id,
+          memberName: m.name,
+          fromGame: null,
+          toGame: optGame,
+          fromTile: null,
+          toTile,
+          fromTrap: "",
+          toTrap: optTrap,
+          fromRing: 4,
+          toRing: optM.ring,
+          secSaved: Math.max(4, 22 - optM.marchSec),
+          wrongTrap: false,
+          reason: `${p1 ? `${trapLabel(p1)} pref · ` : ""}Outside hive → ${trapLabel(optTrap)} R${optM.ring} (${optM.marchSec}s)`,
+          score: 36 + (4 - optM.ring) * 10 + (rankBonusById[m.id] || 0),
+        });
+      }
+      continue;
+    }
+
+    const curGame = tileToGameXY(curCity.x, curCity.y, liveCfg);
+    const curM = cityMetrics({ ...curCity, zone: "" }, liveCfg);
+    const curTrap = curM.trapId;
+    beforeSum += curM.marchSec;
+    beforeCnt += 1;
+
+    // Skip tiny 1-2 tile nudges
+    const tileShift = Math.hypot(toTile.x - curCity.x, toTile.y - curCity.y);
+    if (tileShift < 2.2) continue;
+
+    const wrongTrap = allowedPref.size > 0 && !allowedPref.has(curTrap) && allowedPref.has(optTrap);
+    const secSaved = curM.marchSec - optM.marchSec;
+    const ringGain = curM.ring - optM.ring;
+
+    if (!wrongTrap && secSaved < 3 && !(ringGain >= 1 && optM.ring <= 2)) continue;
+
+    const parts = [];
+    if (wrongTrap) parts.push(`${trapLabel(curTrap)} → ${trapLabel(optTrap)} (${trapLabel(p1)} pref)`);
+    else parts.push(trapLabel(optTrap));
+    if (ringGain > 0) parts.push(`R${curM.ring} → R${optM.ring}`);
+    if (secSaved > 0) parts.push(`-${secSaved}s`);
+
+    candidates.push({
+      id: `mv-${m.id}`,
+      kind: "move",
+      memberId: m.id,
+      memberName: m.name,
+      fromGame: curGame,
+      toGame: optGame,
+      fromTile: { x: curCity.x, y: curCity.y },
+      toTile,
+      fromTrap: curTrap,
+      toTrap: optTrap,
+      fromRing: curM.ring,
+      toRing: optM.ring,
+      secSaved: Math.max(0, secSaved),
+      wrongTrap,
+      reason: parts.join(" · "),
+      score:
+        (wrongTrap ? 42 : 0) +
+        Math.max(0, secSaved) * 4 +
+        Math.max(0, ringGain) * 14 +
+        (rankBonusById[m.id] || 0),
+    });
+  }
+
+  candidates.sort((a, b) => b.score - a.score);
+
+  // Pair natural 2-way swaps when destination tile is occupied by another unpinned member
+  const findOccupantAt = (tile, excludeMemberId) =>
+    liveCfg.cities.find(
+      (c) =>
+        c.memberId &&
+        c.memberId !== excludeMemberId &&
+        !c.locked &&
+        Math.abs(c.x - tile.x) <= 1 &&
+        Math.abs(c.y - tile.y) <= 1
+    );
+
+  const used = new Set();
+  const suggestions = [];
+  const moveArrows = [];
+
+  for (const cand of candidates) {
+    if (suggestions.length >= maxSuggestions) break;
+    if (used.has(cand.memberId)) continue;
+
+    const occ = cand.toTile ? findOccupantAt(cand.toTile, cand.memberId) : null;
+    if (cand.kind === "move" && occ && !used.has(occ.memberId)) {
+      const occName = memberById[occ.memberId]?.name || "Player";
+      const occGame = tileToGameXY(occ.x, occ.y, liveCfg);
+      const swapId = `sw-${cand.memberId}-${occ.memberId}`;
+      suggestions.push({
+        id: swapId,
+        kind: "swap",
+        memberId: cand.memberId,
+        partnerId: occ.memberId,
+        memberName: cand.memberName,
+        partnerName: occName,
+        fromGame: cand.fromGame,
+        toGame: occGame,
+        fromTile: cand.fromTile,
+        toTile: { x: occ.x, y: occ.y },
+        secSaved: cand.secSaved,
+        wrongTrap: cand.wrongTrap,
+        reason: cand.reason,
+        score: cand.score,
+      });
+      moveArrows.push({
+        id: swapId,
+        kind: "swap",
+        from: cand.fromTile,
+        to: { x: occ.x, y: occ.y },
+        label: cand.memberName,
+      });
+      used.add(cand.memberId);
+      used.add(occ.memberId);
+    } else {
+      suggestions.push(cand);
+      if (cand.fromTile && cand.toTile) {
+        moveArrows.push({
+          id: cand.id,
+          kind: "move",
+          from: cand.fromTile,
+          to: cand.toTile,
+          label: cand.memberName,
+        });
+      }
+      used.add(cand.memberId);
+    }
+  }
+
+  return {
+    suggestions,
+    moveArrows,
+    targetConfig,
+    avgBeforeSec: beforeCnt ? Number((beforeSum / beforeCnt).toFixed(1)) : 0,
+    avgAfterSec: afterCnt ? Number((afterSum / afterCnt).toFixed(1)) : 0,
+  };
+}
+
+export function formatBearMovesDiscord(suggestions, mapName = "NFG Live Hive") {
+  if (!suggestions || suggestions.length === 0) {
+    return `🐻 **${mapName} — Hive Check**\nEveryone is already in a great spot!`;
+  }
+  const lines = [`## 🐻 ${mapName} — Suggested Hive Moves`, ""];
+  suggestions.forEach((s, i) => {
+    const toXY = s.toGame ? `X:${s.toGame.x} Y:${s.toGame.y}` : "—";
+    if (s.kind === "swap") {
+      const fromXY = s.fromGame ? `X:${s.fromGame.x} Y:${s.fromGame.y}` : "—";
+      lines.push(`${i + 1}. **SWAP** **${s.memberName}** (${fromXY}) ↔ **${s.partnerName}** (${toXY}) — *${s.reason}*`);
+    } else if (s.kind === "bring_in") {
+      lines.push(`${i + 1}. **JOIN HIVE** **${s.memberName}** → ${toXY} — *${s.reason}*`);
+    } else {
+      const fromXY = s.fromGame ? `X:${s.fromGame.x} Y:${s.fromGame.y}` : "—";
+      lines.push(`${i + 1}. **MOVE** **${s.memberName}**: ${fromXY} → ${toXY} — *${s.reason}*`);
+    }
+  });
+  return lines.join("\n");
+}

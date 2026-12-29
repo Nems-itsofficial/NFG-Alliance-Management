@@ -17,6 +17,7 @@ import {
   eventToRow,
   fetchAllData,
   fetchBearData,
+  fetchLiveHiveRows,
   foundryToRow,
   growthToRow,
   memberToRow,
@@ -83,6 +84,7 @@ export default function App() {
   const [customAssignments, setCustomAssignments] = useState([]);
   const [bearMaps, setBearMaps] = useState(null); // null = not fetched yet (loaded lazily on tab open)
   const [bearProfiles, setBearProfiles] = useState(null);
+  const [liveHiveRows, setLiveHiveRows] = useState([]);
   const [bearLoading, setBearLoading] = useState(false);
   const bearLoadedRef = useRef(false);
   const bearFetchInFlightRef = useRef(false);
@@ -172,7 +174,11 @@ export default function App() {
       setLoadError("");
     }
     try {
-      const data = await fetchAllData();
+      const [data, hive] = await Promise.all([
+        fetchAllData(),
+        fetchLiveHiveRows().catch(() => []),
+      ]);
+      setLiveHiveRows(hive);
       const retention = data.config.leaverRetentionDays ?? 90;
       const purgedIds = data.members
         .filter((m) => m.status === "left" && daysAgo(m.leftDate) > retention)
@@ -251,6 +257,7 @@ export default function App() {
     if (userId) return;
     setBearMaps(null);
     setBearProfiles(null);
+    setLiveHiveRows([]);
     bearLoadedRef.current = false;
     bearFetchInFlightRef.current = false;
   }, [userId]);
@@ -260,9 +267,9 @@ export default function App() {
     loadAll({ silent: false });
   }, [userId, loadAll]);
 
-  // Lazy-load Bear Maps & Bear Profiles on demand when user first opens the Bear Map tab (0 startup overhead)
+  // Lazy-load Bear Maps & Bear Profiles on Dashboard (for Live Hive mini-map) or Bear Map tab
   useEffect(() => {
-    if (!userId || tab !== "bearmap" || bearLoadedRef.current || bearFetchInFlightRef.current) return;
+    if (!userId || (tab !== "bearmap" && tab !== "dashboard") || bearLoadedRef.current || bearFetchInFlightRef.current) return;
     bearFetchInFlightRef.current = true;
     setBearLoading(true);
     fetchBearData()
@@ -934,18 +941,22 @@ export default function App() {
   const roster = members.filter((m) => m.status !== "left");
   const leaverCount = members.filter((m) => m.status === "left").length;
 
-  const recordWosSyncTimestamp = useCallback(
-    async (field) => {
-      const ts = new Date().toISOString();
-      const nextApiCfg = { ...(config.wosApiConfig || {}), [field]: ts };
-      setConfig((prev) => ({ ...prev, wosApiConfig: { ...(prev.wosApiConfig || {}), [field]: ts } }));
+  const patchWosApiConfig = useCallback(
+    async (patch) => {
+      const nextApiCfg = { ...(config.wosApiConfig || {}), ...patch };
+      setConfig((prev) => ({ ...prev, wosApiConfig: { ...(prev.wosApiConfig || {}), ...patch } }));
       try {
         await supabase.from("settings").update({ wos_api_config: nextApiCfg }).eq("id", 1);
       } catch {
-        // non-fatal timestamp persistence failure
+        // non-fatal settings metadata persistence failure
       }
     },
     [config.wosApiConfig]
+  );
+
+  const recordWosSyncTimestamp = useCallback(
+    (field) => patchWosApiConfig({ [field]: new Date().toISOString() }),
+    [patchWosApiConfig]
   );
 
   const applyWosSync = useCallback(
@@ -967,10 +978,13 @@ export default function App() {
           return Object.values(map);
         });
       }
-      recordWosSyncTimestamp("lastSyncedAt");
+      const cfgPatch = { lastSyncedAt: new Date().toISOString() };
+      if (plan.allianceInfo) cfgPatch.allianceInfo = plan.allianceInfo;
+      patchWosApiConfig(cfgPatch);
+      fetchLiveHiveRows().then(setLiveHiveRows).catch(() => {});
       return { out, snapshot };
     },
-    [members, growth, recordWosSyncTimestamp]
+    [members, growth, patchWosApiConfig]
   );
 
   const undoWosSync = useCallback(async (snapshot) => {
@@ -1303,6 +1317,10 @@ export default function App() {
                   participation={participation}
                   reliability={reliability}
                   lastSyncedAt={config.wosApiConfig?.lastSyncedAt || ""}
+                  allianceInfo={config.wosApiConfig?.allianceInfo || null}
+                  liveHiveRows={liveHiveRows}
+                  baseBearMap={bearMaps?.[0] || null}
+                  onOpenBearMap={() => setTab("bearmap")}
                   onOpenEvent={(ev) => setOpenEvent(ev)}
                   onInspectMember={(m) => setInspectMember(m)}
                 />
@@ -1384,6 +1402,8 @@ export default function App() {
                     loading={bearLoading || bearMaps === null}
                     members={members}
                     growth={growth}
+                    liveHiveRows={liveHiveRows}
+                    lastSyncedAt={config.wosApiConfig?.lastSyncedAt || ""}
                     allianceName={config.allianceName}
                     onCreateMap={createBearMap}
                     onSaveMap={saveBearMap}

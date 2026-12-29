@@ -132,6 +132,18 @@ export function WosSyncModal({
       setSelectedMissingIds(new Set());
       setSyncMeta({
         allianceName: res.alliance?.name || allianceTag,
+        allianceInfo: res.alliance
+          ? {
+              aid: res.alliance.aid ?? null,
+              name: res.alliance.name || "",
+              abbr: res.alliance.abbr || allianceTag,
+              kid: res.alliance.kid ?? stateId,
+              power: res.alliance.power ?? null,
+              count: res.alliance.count ?? rawMembers.length,
+              leaderName: res.alliance.leader_name || "",
+              powerRank: res.alliance.power_rank ?? null,
+            }
+          : null,
         memberCount: rawMembers.length,
         fresh: Boolean(res.fresh),
         cachedAt: res.cached_at || null,
@@ -356,7 +368,13 @@ export function WosSyncModal({
         }
       }
 
-      const { snapshot } = await onApply({ newMembers, memberUpdates, growthUpdates, combatUpdates });
+      const { snapshot } = await onApply({
+        newMembers,
+        memberUpdates,
+        growthUpdates,
+        combatUpdates,
+        allianceInfo: syncMeta?.allianceInfo || null,
+      });
       setLastResult({
         summary: `Updated ${planSummary.updates} member${planSummary.updates !== 1 ? "s" : ""}${
           planSummary.newCount ? `, added ${planSummary.newCount} new` : ""
@@ -477,9 +495,16 @@ export function WosSyncModal({
                 fontSize: 13,
               }}
             >
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 7, color: "var(--success)" }}>
-                <CheckCircle2 size={15} /> {lastResult.summary}
-              </span>
+              <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 7, color: "var(--success)" }}>
+                  <CheckCircle2 size={15} /> {lastResult.summary}
+                </span>
+                {busyMode !== "stats" && (
+                  <span style={{ fontSize: 11.5, color: "var(--steel-dim)" }}>
+                    Tip: wait ~60s for the burst window, then run Step 2 below to refresh Hero/Chief Gear &amp; Charm power.
+                  </span>
+                )}
+              </div>
               <button
                 type="button"
                 className="wsc-btn wsc-btn-sm"

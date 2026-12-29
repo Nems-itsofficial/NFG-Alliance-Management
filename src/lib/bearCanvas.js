@@ -241,6 +241,8 @@ export function renderBearCanvas(
     trapFilter = "ALL",
     viewAngle = "top",
     clearBackground = true,
+    moveArrows = [],
+    activeMoveId = null,
   }
 ) {
   const cfg = normalizeConfig(rawConfig);
@@ -476,6 +478,24 @@ export function renderBearCanvas(
       ctx.stroke();
       ctx.restore();
 
+      // Live Shield / Burn status halos (when present from Game Sync)
+      if (!isEmpty && !isLeft && (city.shielded || city.burning)) {
+        ctx.save();
+        traceRectOrIso(ctx, city.x, city.y, 2, 2, viewport, viewAngle, -0.06, Math.max(4, ts * 0.28));
+        if (city.burning) {
+          ctx.strokeStyle = "#F97316";
+          ctx.lineWidth = 2.1;
+          ctx.shadowColor = "#F97316";
+          ctx.shadowBlur = 9;
+        } else {
+          ctx.strokeStyle = "#38BDF8";
+          ctx.lineWidth = 1.6;
+          ctx.setLineDash([4, 2.5]);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+
       const c = gridToScreen(city.x + 1, city.y + 1, viewport, viewAngle);
 
       if (!isEmpty && !isLeft && ts >= 12) {
@@ -524,6 +544,69 @@ export function renderBearCanvas(
           const sub = isLeft ? member.name : `R${metrics.ring} · ${metrics.marchSec}s`;
           ctx.fillText(fitLabel(ctx, sub, maxLabelW), c.sx, c.sy + ts * 0.24);
         }
+      }
+      ctx.restore();
+    }
+  }
+
+  // Directional move / swap suggestion arrows
+  if (Array.isArray(moveArrows) && moveArrows.length > 0) {
+    for (const arrow of moveArrows) {
+      if (!arrow?.from || !arrow?.to) continue;
+      const a = gridToScreen(arrow.from.x + 1, arrow.from.y + 1, viewport, viewAngle);
+      const b = gridToScreen(arrow.to.x + 1, arrow.to.y + 1, viewport, viewAngle);
+      const dx = b.sx - a.sx;
+      const dy = b.sy - a.sy;
+      const len = Math.hypot(dx, dy);
+      if (len < 6) continue;
+
+      const isActive = activeMoveId && arrow.id === activeMoveId;
+      const isDimmed = activeMoveId && !isActive;
+      const color = arrow.kind === "swap" ? "#C084FC" : "#F59E0B";
+
+      // Slight quadratic curve perpendicular to segment so overlapping arrows stay legible
+      const nx = -dy / len;
+      const ny = dx / len;
+      const bend = Math.min(28, len * 0.14);
+      const cx = (a.sx + b.sx) / 2 + nx * bend;
+      const cy = (a.sy + b.sy) / 2 + ny * bend;
+
+      ctx.save();
+      ctx.globalAlpha = isDimmed ? 0.25 : isActive ? 1 : 0.86;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = isActive ? 3.2 : 2.1;
+      if (arrow.kind === "swap") ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.moveTo(a.sx, a.sy);
+      ctx.quadraticCurveTo(cx, cy, b.sx, b.sy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Arrowhead at destination aligned to tangent
+      const ang = Math.atan2(b.sy - cy, b.sx - cx);
+      const headLen = isActive ? 11 : 8.5;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(b.sx, b.sy);
+      ctx.lineTo(b.sx - headLen * Math.cos(ang - 0.42), b.sy - headLen * Math.sin(ang - 0.42));
+      ctx.lineTo(b.sx - headLen * Math.cos(ang + 0.42), b.sy - headLen * Math.sin(ang + 0.42));
+      ctx.closePath();
+      ctx.fill();
+
+      // Origin dot
+      ctx.beginPath();
+      ctx.arc(a.sx, a.sy, isActive ? 4.5 : 3.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Destination dot for swaps
+      if (arrow.kind === "swap") {
+        const ang2 = Math.atan2(a.sy - cy, a.sx - cx);
+        ctx.beginPath();
+        ctx.moveTo(a.sx, a.sy);
+        ctx.lineTo(a.sx - (headLen - 1) * Math.cos(ang2 - 0.42), a.sy - (headLen - 1) * Math.sin(ang2 - 0.42));
+        ctx.lineTo(a.sx - (headLen - 1) * Math.cos(ang2 + 0.42), a.sy - (headLen - 1) * Math.sin(ang2 + 0.42));
+        ctx.closePath();
+        ctx.fill();
       }
       ctx.restore();
     }

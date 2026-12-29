@@ -68,6 +68,7 @@ import { exportBearMapExcel } from "../../lib/excelExports.js";
 import { fmtDate, fmtPower, matchesSearch, todayStr, uid } from "../../lib/formatters.js";
 import { LabyrinthContext } from "../../context/AppContexts.jsx";
 import { ActionMenu, EmptyState, Modal } from "../common/UI.jsx";
+import LiveHiveView from "./LiveHiveView.jsx";
 
 function NewBearMapModal({ onClose, onCreate, bearMaps }) {
   const [name, setName] = useState("NFG Main Hive — State 713");
@@ -2225,6 +2226,8 @@ export default function BearMapTab({
   loading,
   members,
   growth,
+  liveHiveRows = [],
+  lastSyncedAt = "",
   allianceName = "NFG",
   onCreateMap,
   onSaveMap,
@@ -2233,10 +2236,21 @@ export default function BearMapTab({
   onSendDiscord,
   notify,
 }) {
+  const hasLiveHive = useMemo(
+    () => (liveHiveRows || []).some((r) => r?.mapX != null && r?.mapY != null),
+    [liveHiveRows]
+  );
+  const [viewMode, setViewMode] = useState(() => (hasLiveHive ? "live" : "plans"));
   const [openMapId, setOpenMapId] = useState(null);
   const [openInEdit, setOpenInEdit] = useState(false);
   const [showNew, setShowNew] = useState(false);
   const [showProfiles, setShowProfiles] = useState(false);
+
+  useEffect(() => {
+    if (hasLiveHive && viewMode === "plans" && !openMapId && (bearMaps || []).length === 0) {
+      setViewMode("live");
+    }
+  }, [hasLiveHive]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const openMap = useMemo(() => (bearMaps || []).find((m) => m.id === openMapId) || null, [bearMaps, openMapId]);
 
@@ -2275,6 +2289,59 @@ export default function BearMapTab({
         />
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          {hasLiveHive && (
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
+              <div className="wsc-tabs">
+                <button
+                  type="button"
+                  className={`wsc-tab ${viewMode === "live" ? "active" : ""}`}
+                  onClick={() => setViewMode("live")}
+                >
+                  Live Hive
+                </button>
+                <button
+                  type="button"
+                  className={`wsc-tab ${viewMode === "plans" ? "active" : ""}`}
+                  onClick={() => setViewMode("plans")}
+                >
+                  Saved Plans ({(bearMaps || []).length})
+                </button>
+              </div>
+              {viewMode === "live" && (
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button type="button" className="wsc-btn wsc-btn-sm" onClick={() => setShowProfiles(true)}>
+                    <Sliders size={13} /> Trap Prefs ({(bearProfiles || []).length})
+                  </button>
+                  <button type="button" className="wsc-btn wsc-btn-sm wsc-btn-primary" onClick={() => setShowNew(true)}>
+                    <Plus size={13} /> New Plan
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {hasLiveHive && viewMode === "live" ? (
+            <LiveHiveView
+              baseMap={bearMaps?.[0] || null}
+              liveHiveRows={liveHiveRows}
+              lastSyncedAt={lastSyncedAt}
+              members={members}
+              growth={growth}
+              bearProfiles={bearProfiles}
+              allianceName={allianceName}
+              onOpenProfiles={() => setShowProfiles(true)}
+              onCreateDraft={async (payload) => {
+                const created = await onCreateMap(payload);
+                if (created) {
+                  setOpenInEdit(true);
+                  setOpenMapId(created.id);
+                }
+              }}
+              onSendDiscord={onSendDiscord}
+              notify={notify}
+            />
+          ) : (
+          <>
           <div
             className="wsc-card"
             style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12 }}
@@ -2372,6 +2439,8 @@ export default function BearMapTab({
                 );
               })}
             </div>
+          )}
+          </>
           )}
         </div>
       )}

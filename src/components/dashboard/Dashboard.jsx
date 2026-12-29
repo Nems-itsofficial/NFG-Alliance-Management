@@ -1,10 +1,12 @@
-import { useMemo, useState } from "react";
+import { Suspense, lazy, useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { CheckCircle2, LogOut, Swords, Zap } from "lucide-react";
+import { CheckCircle2, Flame, LogOut, Shield, Swords, Trophy, Zap } from "lucide-react";
 import { CLASSES, CLASS_COLORS, FC_TROOP_LEVELS } from "../../lib/constants.js";
 import { fmtDate, fmtDateTime, fmtPower, todayStr } from "../../lib/formatters.js";
 import { attendedEventIds, breakdownParts, isEventFinal } from "../../lib/reliability.js";
 import { EmptyState, ReadinessGauge, TrendMark } from "../common/UI.jsx";
+
+const LiveHiveCard = lazy(() => import("./LiveHiveCard.jsx"));
 
 export function EndgameProgressChart({ members, growth }) {
   const byMember = useMemo(() => {
@@ -147,6 +149,7 @@ export function T12SkillCard({ members, growth }) {
             <thead>
               <tr>
                 <th>Class</th>
+                <th>Total T12</th>
                 <th>No skill</th>
                 <th>1st skill</th>
                 <th>2nd skill</th>
@@ -157,6 +160,9 @@ export function T12SkillCard({ members, growth }) {
               {rows.map((r) => (
                 <tr key={r.key}>
                   <td style={{ fontWeight: 600, color: CLASS_COLORS[r.key] }}>{r.label}</td>
+                  <td style={{ fontFamily: "var(--font-mono)", color: "var(--frost)", fontWeight: 700 }}>
+                    {r.total}
+                  </td>
                   {r.counts.map((n, i) => (
                     <td
                       key={i}
@@ -179,7 +185,20 @@ export function T12SkillCard({ members, growth }) {
   );
 }
 
-export function Dashboard({ members, growth, events, participation, reliability, lastSyncedAt, onOpenEvent, onInspectMember }) {
+export function Dashboard({
+  members,
+  growth,
+  events,
+  participation,
+  reliability,
+  lastSyncedAt,
+  allianceInfo,
+  liveHiveRows = [],
+  baseBearMap = null,
+  onOpenBearMap,
+  onOpenEvent,
+  onInspectMember,
+}) {
   const activeMembers = members.filter((m) => m.status !== "left");
   const [view, setView] = useState("flagged");
   const today = todayStr();
@@ -275,23 +294,124 @@ export function Dashboard({ members, growth, events, participation, reliability,
   const avgPower = activeMembers.length > 0 && totalPower > 0 ? totalPower / activeMembers.length : 0;
   const fc10Pct = activeMembers.length > 0 ? Math.round((fc10Count / activeMembers.length) * 100) : 0;
 
+  const hiveIntel = useMemo(() => {
+    const activeIds = new Set(activeMembers.map((m) => m.id));
+    const nowSec = Math.floor(Date.now() / 1000);
+    let totalKills = 0;
+    let vipSum = 0;
+    let vipCnt = 0;
+    let vip12 = 0;
+    let shielded = 0;
+    let burning = 0;
+    (liveHiveRows || []).forEach((r) => {
+      if (!activeIds.has(r.memberId)) return;
+      if (r.kills != null && r.kills > 0) totalKills += Number(r.kills);
+      if (r.vip != null && r.vip > 0) {
+        vipSum += Number(r.vip);
+        vipCnt += 1;
+        if (Number(r.vip) >= 12) vip12 += 1;
+      }
+      if (r.shieldEndtime && r.shieldEndtime > nowSec) shielded += 1;
+      if (r.burnEndtime && r.burnEndtime > nowSec) burning += 1;
+    });
+    return {
+      totalKills,
+      avgVip: vipCnt > 0 ? (vipSum / vipCnt).toFixed(1) : null,
+      vip12,
+      shielded,
+      burning,
+      hasData: totalKills > 0 || vipCnt > 0,
+    };
+  }, [liveHiveRows, activeMembers]);
+
+  const officialPower = allianceInfo?.power && Number(allianceInfo.power) > 0 ? Number(allianceInfo.power) : totalPower;
+
   return (
     <div>
-      <div className="wsc-power-hero">
+      <div className="wsc-power-hero" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 16 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 18 }}>
           <div className="wsc-power-icon">
             <Swords size={25} />
           </div>
           <div>
-            <div className="wsc-power-label">Total Alliance Power</div>
-            <div className="wsc-power-value">{totalPower > 0 ? fmtPower(totalPower) : "0"}</div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <div className="wsc-power-label" style={{ margin: 0 }}>
+                {allianceInfo?.name
+                  ? `[${allianceInfo.abbr || "NFG"}] ${allianceInfo.name}`
+                  : "Total Alliance Power"}
+              </div>
+              {allianceInfo?.kid && (
+                <span className="wsc-badge" style={{ fontSize: 10.5, fontFamily: "var(--font-mono)" }}>
+                  State {allianceInfo.kid}
+                </span>
+              )}
+              {allianceInfo?.powerRank && (
+                <span
+                  className="wsc-badge"
+                  style={{
+                    fontSize: 10.5,
+                    fontFamily: "var(--font-mono)",
+                    background: "rgba(242, 212, 76, 0.16)",
+                    color: "#F2D44C",
+                    border: "1px solid rgba(242, 212, 76, 0.4)",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 4,
+                  }}
+                >
+                  <Trophy size={10} /> Rank #{allianceInfo.powerRank}
+                </span>
+              )}
+            </div>
+            <div className="wsc-power-value">{officialPower > 0 ? fmtPower(officialPower) : "0"}</div>
             <div className="wsc-power-sub">
-              Across {activeMembers.length} active member{activeMembers.length !== 1 ? "s" : ""}
+              {allianceInfo?.count ? `${allianceInfo.count} in-game · ` : ""}
+              {activeMembers.length} tracked
               {unreliable.length > 0 ? ` · ${unreliable.length} attendance flag${unreliable.length !== 1 ? "s" : ""}` : ""}
               {lastSyncedAt ? ` · Synced ${fmtDateTime(lastSyncedAt)}` : ""}
             </div>
           </div>
         </div>
+        {hiveIntel.hasData && (
+          <div style={{ display: "flex", gap: 18, flexWrap: "wrap", alignItems: "center" }}>
+            <div>
+              <div className="wsc-stat-label" style={{ marginBottom: 2 }}>Total Kills</div>
+              <div style={{ fontFamily: "var(--font-mono)", fontSize: 18, fontWeight: 700, color: "var(--white)" }}>
+                {fmtPower(hiveIntel.totalKills)}
+              </div>
+            </div>
+            {hiveIntel.avgVip && (
+              <div>
+                <div className="wsc-stat-label" style={{ marginBottom: 2 }}>Avg VIP</div>
+                <div style={{ fontFamily: "var(--font-mono)", fontSize: 18, fontWeight: 700, color: "var(--frost)" }}>
+                  {hiveIntel.avgVip}
+                </div>
+                <div style={{ fontSize: 11, color: "var(--steel-dim)", fontFamily: "var(--font-mono)" }}>
+                  {hiveIntel.vip12} VIP 12+
+                </div>
+              </div>
+            )}
+            <div>
+              <div className="wsc-stat-label" style={{ marginBottom: 2 }}>Live Status</div>
+              {hiveIntel.shielded > 0 || hiveIntel.burning > 0 ? (
+                <div style={{ display: "flex", gap: 8, fontFamily: "var(--font-mono)", fontSize: 13.5, fontWeight: 700 }}>
+                  {hiveIntel.shielded > 0 && (
+                    <span style={{ color: "#38BDF8", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                      <Shield size={13} /> {hiveIntel.shielded}
+                    </span>
+                  )}
+                  {hiveIntel.burning > 0 && (
+                    <span style={{ color: "#F97316", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                      <Flame size={13} /> {hiveIntel.burning}
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <div style={{ fontSize: 13.5, fontWeight: 600, color: "var(--success)" }}>Hive clear</div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       <div
@@ -336,6 +456,18 @@ export function Dashboard({ members, growth, events, participation, reliability,
           </div>
         </div>
         <EndgameProgressChart members={activeMembers} growth={growth} />
+      </div>
+
+      <div style={{ marginTop: 14 }}>
+        <Suspense fallback={null}>
+          <LiveHiveCard
+            baseBearMap={baseBearMap}
+            liveHiveRows={liveHiveRows}
+            members={members}
+            growth={growth}
+            onOpenBearMap={onOpenBearMap}
+          />
+        </Suspense>
       </div>
 
       <div style={{ marginTop: 14 }}>
