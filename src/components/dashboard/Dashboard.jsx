@@ -195,6 +195,7 @@ export function Dashboard({
   allianceInfo,
   liveHiveRows = [],
   baseBearMap = null,
+  isGuest = false,
   onOpenBearMap,
   onOpenEvent,
   onInspectMember,
@@ -367,7 +368,7 @@ export function Dashboard({
             <div className="wsc-power-sub">
               {allianceInfo?.count ? `${allianceInfo.count} in-game · ` : ""}
               {activeMembers.length} tracked
-              {unreliable.length > 0 ? ` · ${unreliable.length} attendance flag${unreliable.length !== 1 ? "s" : ""}` : ""}
+              {!isGuest && unreliable.length > 0 ? ` · ${unreliable.length} attendance flag${unreliable.length !== 1 ? "s" : ""}` : ""}
               {lastSyncedAt ? ` · Synced ${fmtDateTime(lastSyncedAt)}` : ""}
             </div>
           </div>
@@ -391,25 +392,27 @@ export function Dashboard({
                 </div>
               </div>
             )}
-            <div>
-              <div className="wsc-stat-label" style={{ marginBottom: 2 }}>Live Status</div>
-              {hiveIntel.shielded > 0 || hiveIntel.burning > 0 ? (
-                <div style={{ display: "flex", gap: 8, fontFamily: "var(--font-mono)", fontSize: 13.5, fontWeight: 700 }}>
-                  {hiveIntel.shielded > 0 && (
-                    <span style={{ color: "#38BDF8", display: "inline-flex", alignItems: "center", gap: 4 }}>
-                      <Shield size={13} /> {hiveIntel.shielded}
-                    </span>
-                  )}
-                  {hiveIntel.burning > 0 && (
-                    <span style={{ color: "#F97316", display: "inline-flex", alignItems: "center", gap: 4 }}>
-                      <Flame size={13} /> {hiveIntel.burning}
-                    </span>
-                  )}
-                </div>
-              ) : (
-                <div style={{ fontSize: 13.5, fontWeight: 600, color: "var(--success)" }}>Hive clear</div>
-              )}
-            </div>
+            {!isGuest && (
+              <div>
+                <div className="wsc-stat-label" style={{ marginBottom: 2 }}>Live Status</div>
+                {hiveIntel.shielded > 0 || hiveIntel.burning > 0 ? (
+                  <div style={{ display: "flex", gap: 8, fontFamily: "var(--font-mono)", fontSize: 13.5, fontWeight: 700 }}>
+                    {hiveIntel.shielded > 0 && (
+                      <span style={{ color: "#38BDF8", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                        <Shield size={13} /> {hiveIntel.shielded}
+                      </span>
+                    )}
+                    {hiveIntel.burning > 0 && (
+                      <span style={{ color: "#F97316", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                        <Flame size={13} /> {hiveIntel.burning}
+                      </span>
+                    )}
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 13.5, fontWeight: 600, color: "var(--success)" }}>Hive clear</div>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -465,6 +468,7 @@ export function Dashboard({
             liveHiveRows={liveHiveRows}
             members={members}
             growth={growth}
+            isGuest={isGuest}
             onOpenBearMap={onOpenBearMap}
           />
         </Suspense>
@@ -474,6 +478,7 @@ export function Dashboard({
         <T12SkillCard members={activeMembers} growth={growth} />
       </div>
 
+      {!isGuest && (
       <div
         className="wsc-card"
         style={{
@@ -595,6 +600,7 @@ export function Dashboard({
           </div>
         )}
       </div>
+      )}
 
       <div className="wsc-card" style={{ marginTop: 14 }}>
         <div className="wsc-stat-label" style={{ marginBottom: 12 }}>

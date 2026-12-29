@@ -4,6 +4,7 @@ import {
   ChevronRight,
   ClipboardList,
   LayoutDashboard,
+  LogIn,
   LogOut,
   Map as MapIcon,
   Moon,
@@ -15,15 +16,15 @@ import {
   Users,
 } from "lucide-react";
 
-export function BottomNav({ tab, setTab, leaverCount }) {
+export function BottomNav({ tab, setTab, leaverCount, isGuest = false }) {
   const items = [
     { id: "dashboard", label: "Home", icon: LayoutDashboard },
     { id: "roster", label: "Roster", icon: Users },
     { id: "growth", label: "Data", icon: TrendingUp },
     { id: "events", label: "Events", icon: CalendarDays },
-    { id: "assignments", label: "Plans", icon: ClipboardList },
+    ...(!isGuest ? [{ id: "assignments", label: "Plans", icon: ClipboardList }] : []),
     { id: "bearmap", label: "Bear", icon: MapIcon },
-    { id: "leavers", label: "Leavers", icon: UserX, count: leaverCount },
+    ...(!isGuest ? [{ id: "leavers", label: "Leavers", icon: UserX, count: leaverCount }] : []),
   ];
   return (
     <div className="wsc-bottomnav">
@@ -54,6 +55,8 @@ export function Sidebar({
   onToggleTheme,
   onOpenSettings,
   onSignOut,
+  isGuest = false,
+  onOfficerSignIn,
 }) {
   const commandItems = [
     { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -62,9 +65,9 @@ export function Sidebar({
   ];
   const opsItems = [
     { id: "events", label: "Events", icon: CalendarDays },
-    { id: "assignments", label: "Battle Plans", icon: ClipboardList },
+    ...(!isGuest ? [{ id: "assignments", label: "Battle Plans", icon: ClipboardList }] : []),
     { id: "bearmap", label: "Bear Map", icon: MapIcon },
-    { id: "leavers", label: "Leavers", icon: UserX, count: leaverCount },
+    ...(!isGuest ? [{ id: "leavers", label: "Leavers", icon: UserX, count: leaverCount }] : []),
   ];
 
   const renderBtn = (it) => (
@@ -101,7 +104,7 @@ export function Sidebar({
       <div className="wsc-nav-section">Operations</div>
       {opsItems.map(renderBtn)}
       <div className="wsc-side-footer">
-        {onOpenSettings && (
+        {!isGuest && onOpenSettings && (
           <button
             type="button"
             className="wsc-nav-btn"
@@ -125,17 +128,30 @@ export function Sidebar({
             <span className="wsc-nav-label">{theme === "day" ? "Dark mode" : "Day mode"}</span>
           </button>
         )}
-        {onSignOut && (
+        {isGuest && onOfficerSignIn ? (
           <button
             type="button"
             className="wsc-nav-btn"
-            onClick={onSignOut}
-            title={collapsed ? "Sign out" : undefined}
-            aria-label="Sign out"
+            onClick={onOfficerSignIn}
+            title={collapsed ? "Officer Sign-In" : undefined}
+            aria-label="Officer Sign-In"
           >
-            <LogOut size={16} />
-            <span className="wsc-nav-label">Sign out</span>
+            <LogIn size={16} />
+            <span className="wsc-nav-label">Officer Sign-In</span>
           </button>
+        ) : (
+          onSignOut && (
+            <button
+              type="button"
+              className="wsc-nav-btn"
+              onClick={onSignOut}
+              title={collapsed ? "Sign out" : undefined}
+              aria-label="Sign out"
+            >
+              <LogOut size={16} />
+              <span className="wsc-nav-label">Sign out</span>
+            </button>
+          )
         )}
       </div>
       {onToggleCollapse && (

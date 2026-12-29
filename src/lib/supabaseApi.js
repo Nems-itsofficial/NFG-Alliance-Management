@@ -418,6 +418,100 @@ export async function fetchLiveHiveRows() {
   }));
 }
 
+/**
+ * Fetches the sanitized, read-only Guest snapshot via public.get_guest_snapshot() RPC.
+ * Stripped server-side in Postgres: no API keys, webhooks, notes, game IDs, leavers,
+ * battle plans, hero/chief gear, or live shield/burn timers.
+ */
+export async function fetchGuestSnapshot() {
+  const { data, error } = await supabase.rpc("get_guest_snapshot");
+  if (error) throw new Error(error.message);
+  const raw = data && typeof data === "object" ? data : {};
+  const cfg = raw.config || {};
+  return {
+    config: {
+      allianceName: cfg.allianceName || "",
+      leaderName: cfg.leaderName || "",
+      inactivityDays: 10,
+      leaverRetentionDays: 90,
+      rankLabels: cfg.rankLabels || {},
+      discordWebhooks: [],
+      wosApiConfig: {
+        ...(cfg.allianceInfo ? { allianceInfo: cfg.allianceInfo } : {}),
+        ...(cfg.lastSyncedAt ? { lastSyncedAt: cfg.lastSyncedAt } : {}),
+      },
+    },
+    members: Array.isArray(raw.members)
+      ? raw.members.map((m) => ({
+          id: m.id,
+          name: m.name,
+          gameId: "",
+          rank: m.rank,
+          status: m.status || "active",
+          customRole: m.customRole || "",
+          joinDate: m.joinDate || "",
+          leftDate: "",
+          createdAt: m.createdAt || "",
+          notes: "",
+          aliases: Array.isArray(m.aliases) ? m.aliases : [],
+        }))
+      : [],
+    growth: Array.isArray(raw.growth)
+      ? raw.growth.map((g) => ({
+          memberId: g.memberId,
+          power: g.power ?? "",
+          previousPower: "",
+          furnaceLevel: g.furnaceLevel || "",
+          classes: g.classes || {},
+          updatedDate: g.updatedDate || "",
+          labyrinthScore: g.labyrinthScore ?? "",
+          labyrinthPos: g.labyrinthPos ?? "",
+        }))
+      : [],
+    events: Array.isArray(raw.events)
+      ? raw.events.map((e) => ({
+          id: e.id,
+          date: e.date,
+          type: e.type,
+          name: e.name,
+          session: e.session || "",
+          mode: e.mode || "score",
+          linkedType: "",
+          linkedId: "",
+        }))
+      : [],
+    participation: Array.isArray(raw.participation)
+      ? raw.participation.map((p) => ({
+          id: p.id,
+          eventId: p.eventId,
+          memberId: p.memberId,
+          signedUp: !!p.signedUp,
+          attended: !!p.attended,
+          durationStatus: p.durationStatus || "full",
+          role: p.role || "joiner",
+          score: p.score ?? "",
+          note: "",
+          strategy: "",
+          createdAt: p.createdAt || "",
+        }))
+      : [],
+    liveHiveRows: Array.isArray(raw.liveHive)
+      ? raw.liveHive.map((r) => ({
+          memberId: r.memberId,
+          chiefId: "",
+          mapX: r.mapX ?? null,
+          mapY: r.mapY ?? null,
+          kills: r.kills ?? null,
+          vip: r.vip ?? null,
+          shieldEndtime: null,
+          burnEndtime: null,
+          syncedAt: "",
+        }))
+      : [],
+    bearMaps: raw.bearMap ? [raw.bearMap] : [],
+  };
+}
+
 export async function upsertCombatStatsBatch(rows) {
   if (!Array.isArray(rows) || rows.length === 0) return [];
   const saved = [];

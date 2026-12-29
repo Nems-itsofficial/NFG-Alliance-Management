@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { Moon, Snowflake, Sun } from "lucide-react";
+import { Eye, Moon, Snowflake, Sun } from "lucide-react";
 import { supabase } from "./supabaseClient.js";
 import "./styles/theme.css";
 
-export default function Login({ theme = "dark", onToggleTheme }) {
+export default function Login({ theme = "dark", onToggleTheme, onContinueGuest }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -95,6 +95,23 @@ export default function Login({ theme = "dark", onToggleTheme }) {
         <button type="submit" disabled={loading} className="wsc-btn wsc-btn-primary" style={{ width: "100%", padding: "11px 0" }}>
           {loading ? "Signing in…" : "Sign in"}
         </button>
+        {onContinueGuest && (
+          <>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, margin: "14px 0", color: "var(--steel-dim)", fontSize: 11 }}>
+              <span style={{ flex: 1, height: 1, background: "var(--border-soft)" }} />
+              <span>or</span>
+              <span style={{ flex: 1, height: 1, background: "var(--border-soft)" }} />
+            </div>
+            <button
+              type="button"
+              className="wsc-btn"
+              style={{ width: "100%", padding: "10px 0", justifyContent: "center" }}
+              onClick={onContinueGuest}
+            >
+              <Eye size={14} /> Continue as Guest (Read-Only)
+            </button>
+          </>
+        )}
         <div style={{ fontSize: 11.5, color: "var(--steel-dim)", marginTop: 16, textAlign: "center", lineHeight: 1.5 }}>
           No self-signup — officer accounts are managed in Supabase Auth.
         </div>

@@ -2235,12 +2235,13 @@ export default function BearMapTab({
   onSaveProfiles,
   onSendDiscord,
   notify,
+  isGuest = false,
 }) {
   const hasLiveHive = useMemo(
     () => (liveHiveRows || []).some((r) => r?.mapX != null && r?.mapY != null),
     [liveHiveRows]
   );
-  const [viewMode, setViewMode] = useState(() => (hasLiveHive ? "live" : "plans"));
+  const [viewMode, setViewMode] = useState(() => (isGuest || hasLiveHive ? "live" : "plans"));
   const [openMapId, setOpenMapId] = useState(null);
   const [openInEdit, setOpenInEdit] = useState(false);
   const [showNew, setShowNew] = useState(false);
@@ -2259,6 +2260,22 @@ export default function BearMapTab({
       <div className="wsc-card" style={{ textAlign: "center", padding: 36, color: "var(--steel)" }}>
         Loading Bear Maps…
       </div>
+    );
+  }
+
+  if (isGuest) {
+    return (
+      <LiveHiveView
+        baseMap={bearMaps?.[0] || null}
+        liveHiveRows={liveHiveRows}
+        lastSyncedAt={lastSyncedAt}
+        members={members}
+        growth={growth}
+        bearProfiles={[]}
+        allianceName={allianceName}
+        isGuest
+        notify={notify}
+      />
     );
   }
 

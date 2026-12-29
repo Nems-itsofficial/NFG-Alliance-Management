@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { LogOut, Moon, Plus, Search, Settings, Snowflake, Sun, Upload, Zap } from "lucide-react";
+import { LogIn, LogOut, Moon, Plus, Search, Settings, Snowflake, Sun, Upload, Zap } from "lucide-react";
 import { supabase } from "./supabaseClient.js";
 import Login from "./Login.jsx";
 import "./styles/theme.css";
@@ -17,6 +17,7 @@ import {
   eventToRow,
   fetchAllData,
   fetchBearData,
+  fetchGuestSnapshot,
   fetchLiveHiveRows,
   foundryToRow,
   growthToRow,
@@ -63,6 +64,18 @@ const BearMapTab = lazy(() => import("./components/bearmap/BearMapTab.jsx"));
 
 export default function App() {
   const [session, setSession] = useState(undefined); // undefined = checking, null = signed out
+  const [guestMode, setGuestMode] = useState(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("guest") === "1") {
+        window.sessionStorage.setItem("wsc_guest", "1");
+        return true;
+      }
+      return window.sessionStorage.getItem("wsc_guest") === "1";
+    } catch {
+      return false;
+    }
+  });
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [tab, setTab] = useState("dashboard");
@@ -167,6 +180,59 @@ export default function App() {
   }, []);
 
   const userId = session?.user?.id || null;
+  const isGuest = session === null && guestMode;
+
+  const enterGuestMode = useCallback(() => {
+    try {
+      window.sessionStorage.setItem("wsc_guest", "1");
+    } catch {
+      // ignore storage errors
+    }
+    setTab("dashboard");
+    setGuestMode(true);
+  }, []);
+
+  const exitGuestMode = useCallback(() => {
+    try {
+      window.sessionStorage.removeItem("wsc_guest");
+      const url = new URL(window.location.href);
+      if (url.searchParams.has("guest")) {
+        url.searchParams.delete("guest");
+        window.history.replaceState({}, "", url.toString());
+      }
+    } catch {
+      // ignore storage/history errors
+    }
+    setGuestMode(false);
+    setInspectMember(null);
+    setOpenEvent(null);
+  }, []);
+
+  const loadGuest = useCallback(async () => {
+    setLoading(true);
+    setLoadError("");
+    try {
+      const snap = await fetchGuestSnapshot();
+      setConfig(snap.config);
+      setMembers(snap.members);
+      setGrowth(snap.growth);
+      setEvents(snap.events);
+      setParticipation(snap.participation);
+      setCanyonAssignments([]);
+      setFoundryAssignments([]);
+      setCustomAssignments([]);
+      setLiveHiveRows(snap.liveHiveRows);
+      setBearMaps(snap.bearMaps);
+      setBearProfiles([]);
+      bearLoadedRef.current = true;
+      lastFetchedRef.current = Date.now();
+    } catch (err) {
+      console.error("Failed to load guest snapshot:", err);
+      setLoadError(err?.message || "Failed to load guest preview. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   const loadAll = useCallback(async ({ silent = false } = {}) => {
     if (!silent) {
@@ -263,9 +329,25 @@ export default function App() {
   }, [userId]);
 
   useEffect(() => {
-    if (!userId) return;
-    loadAll({ silent: false });
-  }, [userId, loadAll]);
+    if (userId) {
+      try {
+        window.sessionStorage.removeItem("wsc_guest");
+      } catch {
+        // ignore
+      }
+      setGuestMode(false);
+      loadAll({ silent: false });
+    } else if (session === null && guestMode) {
+      loadGuest();
+    }
+  }, [userId, session, guestMode, loadAll, loadGuest]);
+
+  // Keep Guest users out of officer-only tabs
+  useEffect(() => {
+    if (isGuest && (tab === "assignments" || tab === "leavers")) {
+      setTab("dashboard");
+    }
+  }, [isGuest, tab]);
 
   // Lazy-load Bear Maps & Bear Profiles on Dashboard (for Live Hive mini-map) or Bear Map tab
   useEffect(() => {
@@ -1163,7 +1245,9 @@ export default function App() {
       </div>
     );
   }
-  if (!session) return <Login theme={theme} onToggleTheme={toggleTheme} />;
+  if (!session && !guestMode) {
+    return <Login theme={theme} onToggleTheme={toggleTheme} onContinueGuest={enterGuestMode} />;
+  }
   if (loading) {
     return (
       <div className="wsc" style={{ alignItems: "center", justifyContent: "center" }}>
@@ -1208,6 +1292,8 @@ export default function App() {
             onToggleCollapse={toggleSidebar}
             theme={theme}
             onToggleTheme={toggleTheme}
+            isGuest={isGuest}
+            onOfficerSignIn={exitGuestMode}
             onOpenSettings={() => {
               setConfigSection("general");
               setShowConfig(true);
@@ -1223,7 +1309,9 @@ export default function App() {
                 </div>
                 <div className="wsc-title">{tabTitles[tab]}</div>
                 <div className="wsc-title-sub">
-                  {roster.length} active members{leaverCount > 0 ? ` · ${leaverCount} former` : ""}
+                  {isGuest
+                    ? `${roster.length} active members · Read-Only Guest View`
+                    : `${roster.length} active members${leaverCount > 0 ? ` · ${leaverCount} former` : ""}`}
                 </div>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -1235,12 +1323,12 @@ export default function App() {
                 >
                   <Search size={15} />
                 </button>
-                {tab === "roster" && (
+                {!isGuest && tab === "roster" && (
                   <button className="wsc-btn wsc-btn-primary" onClick={() => setShowAddMember(true)}>
                     <Plus size={14} /> Add member
                   </button>
                 )}
-                {tab === "growth" && (
+                {!isGuest && tab === "growth" && (
                   <>
                     <button
                       className="wsc-btn wsc-btn-primary"
@@ -1270,7 +1358,7 @@ export default function App() {
                     />
                   </>
                 )}
-                {tab === "events" && (
+                {!isGuest && tab === "events" && (
                   <button className="wsc-btn wsc-btn-primary" onClick={() => setShowAddEvent(true)}>
                     <Plus size={14} /> Add event
                   </button>
@@ -1284,25 +1372,38 @@ export default function App() {
                   >
                     {theme === "day" ? <Moon size={15} /> : <Sun size={15} />}
                   </button>
-                  <button
-                    className="wsc-btn wsc-btn-icon"
-                    onClick={() => {
-                      setConfigSection("general");
-                      setShowConfig(true);
-                    }}
-                    aria-label="Settings & Exports"
-                    title="Settings & Exports"
-                  >
-                    <Settings size={15} />
-                  </button>
-                  <button
-                    className="wsc-btn wsc-btn-icon"
-                    onClick={() => supabase.auth.signOut()}
-                    aria-label="Sign out"
-                    title="Sign out"
-                  >
-                    <LogOut size={15} />
-                  </button>
+                  {isGuest ? (
+                    <button
+                      className="wsc-btn wsc-btn-icon"
+                      onClick={exitGuestMode}
+                      aria-label="Officer Sign-In"
+                      title="Officer Sign-In"
+                    >
+                      <LogIn size={15} />
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        className="wsc-btn wsc-btn-icon"
+                        onClick={() => {
+                          setConfigSection("general");
+                          setShowConfig(true);
+                        }}
+                        aria-label="Settings & Exports"
+                        title="Settings & Exports"
+                      >
+                        <Settings size={15} />
+                      </button>
+                      <button
+                        className="wsc-btn wsc-btn-icon"
+                        onClick={() => supabase.auth.signOut()}
+                        aria-label="Sign out"
+                        title="Sign out"
+                      >
+                        <LogOut size={15} />
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             </div>
@@ -1320,6 +1421,7 @@ export default function App() {
                   allianceInfo={config.wosApiConfig?.allianceInfo || null}
                   liveHiveRows={liveHiveRows}
                   baseBearMap={bearMaps?.[0] || null}
+                  isGuest={isGuest}
                   onOpenBearMap={() => setTab("bearmap")}
                   onOpenEvent={(ev) => setOpenEvent(ev)}
                   onInspectMember={(m) => setInspectMember(m)}
@@ -1331,12 +1433,13 @@ export default function App() {
                   growth={growth}
                   lastActivityByMember={lastActivityByMember}
                   rankLabels={config.rankLabels}
-                  onEdit={(m) => setMemberModal(m)}
+                  isGuest={isGuest}
+                  onEdit={(m) => !isGuest && setMemberModal(m)}
                   onInspectMember={(m) => setInspectMember(m)}
                   onBulkLeave={bulkMarkLeft}
                 />
               )}
-              {tab === "leavers" && (
+              {!isGuest && tab === "leavers" && (
                 <LeaversTab
                   members={members}
                   retentionDays={config.leaverRetentionDays ?? 90}
@@ -1350,13 +1453,15 @@ export default function App() {
                   members={roster}
                   growth={growth}
                   reliability={reliability}
+                  isGuest={isGuest}
                   onEditMember={openGrowthFor}
+                  onInspectMember={(m) => setInspectMember(m)}
                 />
               )}
               {tab === "events" && (
                 <EventsTab events={events} participation={participation} onOpenEvent={(ev) => setOpenEvent(ev)} />
               )}
-              {tab === "assignments" && (
+              {!isGuest && tab === "assignments" && (
                 <AssignmentsTab
                   canyonAssignments={canyonAssignments}
                   foundryAssignments={foundryAssignments}
@@ -1405,6 +1510,7 @@ export default function App() {
                     liveHiveRows={liveHiveRows}
                     lastSyncedAt={config.wosApiConfig?.lastSyncedAt || ""}
                     allianceName={config.allianceName}
+                    isGuest={isGuest}
                     onCreateMap={createBearMap}
                     onSaveMap={saveBearMap}
                     onDeleteMap={deleteBearMap}
@@ -1418,9 +1524,9 @@ export default function App() {
             </div>
           </div>
 
-          <BottomNav tab={tab} setTab={setTab} leaverCount={leaverCount} />
+          <BottomNav tab={tab} setTab={setTab} leaverCount={leaverCount} isGuest={isGuest} />
 
-          {showConfig && (
+          {!isGuest && showConfig && (
             <ConfigModal
               config={config}
               initialSection={configSection}
@@ -1436,18 +1542,20 @@ export default function App() {
               onSendDiscord={setDiscordPushPayload}
             />
           )}
-          <DiscordPushModal
-            payload={discordPushPayload}
-            webhooks={config.discordWebhooks || []}
-            allianceName={config.allianceName}
-            onOpenSettings={() => {
-              setConfigSection("discord");
-              setShowConfig(true);
-            }}
-            onClose={() => setDiscordPushPayload(null)}
-            notify={notify}
-          />
-          {(showAddMember || memberModal) && (
+          {!isGuest && (
+            <DiscordPushModal
+              payload={discordPushPayload}
+              webhooks={config.discordWebhooks || []}
+              allianceName={config.allianceName}
+              onOpenSettings={() => {
+                setConfigSection("discord");
+                setShowConfig(true);
+              }}
+              onClose={() => setDiscordPushPayload(null)}
+              notify={notify}
+            />
+          )}
+          {!isGuest && (showAddMember || memberModal) && (
             <MemberModal
               member={memberModal}
               onClose={() => {
@@ -1458,7 +1566,7 @@ export default function App() {
               onDelete={deleteMember}
             />
           )}
-          {showWosSync && (
+          {!isGuest && showWosSync && (
             <WosSyncModal
               config={config}
               members={members}
@@ -1475,7 +1583,7 @@ export default function App() {
               notify={notify}
             />
           )}
-          {showImport && (
+          {!isGuest && showImport && (
             <TrackerImportModal
               members={members}
               growth={growth}
@@ -1485,7 +1593,7 @@ export default function App() {
               onClose={() => setShowImport(false)}
             />
           )}
-          {showLogGrowth && (
+          {!isGuest && showLogGrowth && (
             <LogGrowthModal
               members={roster}
               profiles={growth}
@@ -1497,7 +1605,7 @@ export default function App() {
               onSave={saveGrowth}
             />
           )}
-          {showAddEvent && (
+          {!isGuest && showAddEvent && (
             <EventModal
               onClose={() => setShowAddEvent(false)}
               onSave={addEvent}
@@ -1525,6 +1633,7 @@ export default function App() {
               onImportFromPlan={importFromPlan}
               onCreatePlan={createPlanFromEvent}
               onOpenPlan={openPlan}
+              isGuest={isGuest}
             />
           )}
 
@@ -1534,6 +1643,7 @@ export default function App() {
               growth={growth}
               events={events}
               participation={participation}
+              isGuest={isGuest}
               onClose={() => setInspectMember(null)}
               onEditRoster={(m) => setMemberModal(m)}
               onEditGrowth={(id) => openGrowthFor(id)}
@@ -1545,6 +1655,7 @@ export default function App() {
             <QuickSearchModal
               members={members}
               growth={growth}
+              isGuest={isGuest}
               onSelectMember={(m) => setInspectMember(m)}
               onClose={() => setShowQuickSearch(false)}
             />

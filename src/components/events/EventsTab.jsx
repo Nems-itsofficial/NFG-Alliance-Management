@@ -5,6 +5,7 @@ import {
   detectLegion,
   displayEventLabel,
   fmtDate,
+  fmtNum,
   matchesSearch,
   planTypeOf,
   sessionPlaceholder,
@@ -255,6 +256,7 @@ export function EventDetail({
   onImportFromPlan,
   onCreatePlan,
   onOpenPlan,
+  isGuest = false,
 }) {
   const lab = useContext(LabyrinthContext);
   const [creating, setCreating] = useState(false);
@@ -403,6 +405,7 @@ export function EventDetail({
             </span>
           )}
         </div>
+        {!isGuest && (
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           {isPlanType &&
             !linkedPlan &&
@@ -458,16 +461,19 @@ export function EventDetail({
             <Trash2 size={12} /> Delete
           </button>
         </div>
+        )}
       </div>
 
       <div style={{ display: "flex", gap: 10, alignItems: "center", marginBottom: 10, flexWrap: "wrap" }}>
-        <div style={{ flex: 1, minWidth: 220 }}>
-          <AddParticipantPicker
-            members={members}
-            excludeIds={participantIds}
-            onAdd={(id) => onToggleSignUp(event.id, id, true)}
-          />
-        </div>
+        {!isGuest && (
+          <div style={{ flex: 1, minWidth: 220 }}>
+            <AddParticipantPicker
+              members={members}
+              excludeIds={participantIds}
+              onAdd={(id) => onToggleSignUp(event.id, id, true)}
+            />
+          </div>
+        )}
         {addedMembers.length > 1 && (
           <div className="wsc-tabs" style={{ marginBottom: 12 }}>
             {[
@@ -500,17 +506,17 @@ export function EventDetail({
               <th>{isBattle ? "Attended" : "Participated"}</th>
               <th>Duration</th>
               {!isBattle && <th>Score</th>}
-              <th>Notes</th>
-              <th></th>
+              {!isGuest && <th>Notes</th>}
+              {!isGuest && <th></th>}
             </tr>
           </thead>
           <tbody>
             {addedMembers.length === 0 ? (
               <tr>
-                <td colSpan={7} style={{ padding: 20 }}>
+                <td colSpan={isGuest ? 5 : 7} style={{ padding: 20 }}>
                   <EmptyState
                     title="No one added yet"
-                    body="Search above to add members who are taking part in this event."
+                    body={isGuest ? "No sign-ups recorded for this event." : "Search above to add members who are taking part in this event."}
                   />
                 </td>
               </tr>
@@ -530,14 +536,33 @@ export function EventDetail({
                       <span style={{ fontWeight: 600 }}>{m.name}</span>
                       <span style={{ marginLeft: 6 }}>
                         <LabyrinthTag id={m.id} />
-                        <MemberTrend id={m.id} />
+                        {!isGuest && <MemberTrend id={m.id} />}
                       </span>
-                      {hasRoles && (
-                        <RolePill
-                          role={isSub ? "sub" : "joiner"}
-                          onToggle={() => onSetRole(event.id, m.id, isSub ? "joiner" : "sub")}
-                        />
-                      )}
+                      {hasRoles &&
+                        (isGuest ? (
+                          <span
+                            style={{
+                              marginLeft: 8,
+                              padding: "2px 8px",
+                              borderRadius: 99,
+                              fontSize: 10,
+                              fontWeight: 700,
+                              letterSpacing: "0.05em",
+                              textTransform: "uppercase",
+                              fontFamily: "var(--font-mono)",
+                              background: isSub ? "rgba(240,173,78,0.15)" : "rgba(148,179,208,0.08)",
+                              color: isSub ? "var(--amber)" : "var(--steel)",
+                              border: `1px solid ${isSub ? "rgba(240,173,78,0.5)" : "var(--border)"}`,
+                            }}
+                          >
+                            {isSub ? "Sub" : "Joiner"}
+                          </span>
+                        ) : (
+                          <RolePill
+                            role={isSub ? "sub" : "joiner"}
+                            onToggle={() => onSetRole(event.id, m.id, isSub ? "joiner" : "sub")}
+                          />
+                        ))}
                       {isBattle &&
                         noShow &&
                         (pending ? (
@@ -558,70 +583,92 @@ export function EventDetail({
                         ))}
                     </td>
                     <td>
-                      <button
-                        className="wsc-btn wsc-btn-icon"
-                        style={{
-                          background: p?.attended ? `${isBattle ? "#55C98E" : "#6FCBEA"}22` : "transparent",
-                          borderColor: p?.attended ? accent : "var(--border)",
-                        }}
-                        onClick={() => onToggleAttend(event.id, m.id, !p?.attended)}
-                        aria-label={isBattle ? "Toggle attended" : "Toggle participated"}
-                      >
-                        <Check size={13} color={p?.attended ? accent : "var(--steel-dim)"} />
-                      </button>
+                      {isGuest ? (
+                        <span style={{ color: p?.attended ? accent : "var(--steel-dim)", fontFamily: "var(--font-mono)", fontSize: 12 }}>
+                          {p?.attended ? <Check size={14} color={accent} /> : "—"}
+                        </span>
+                      ) : (
+                        <button
+                          className="wsc-btn wsc-btn-icon"
+                          style={{
+                            background: p?.attended ? `${isBattle ? "#55C98E" : "#6FCBEA"}22` : "transparent",
+                            borderColor: p?.attended ? accent : "var(--border)",
+                          }}
+                          onClick={() => onToggleAttend(event.id, m.id, !p?.attended)}
+                          aria-label={isBattle ? "Toggle attended" : "Toggle participated"}
+                        >
+                          <Check size={13} color={p?.attended ? accent : "var(--steel-dim)"} />
+                        </button>
+                      )}
                     </td>
                     <td>
                       {p?.attended && !isSub ? (
-                        <select
-                          className="wsc-select"
-                          style={{
-                            width: 175,
-                            color: p?.durationStatus && p.durationStatus !== "full" ? "var(--amber)" : "var(--success)",
-                          }}
-                          value={p?.durationStatus || "full"}
-                          onChange={(e) => onSetDuration(event.id, m.id, e.target.value)}
-                        >
-                          {Object.entries(DURATION_LABELS).map(([val, label]) => (
-                            <option key={val} value={val}>
-                              {label}
-                            </option>
-                          ))}
-                        </select>
+                        isGuest ? (
+                          <span style={{ color: p?.durationStatus && p.durationStatus !== "full" ? "var(--amber)" : "var(--success)", fontSize: 12.5 }}>
+                            {DURATION_LABELS[p?.durationStatus || "full"] || "Full"}
+                          </span>
+                        ) : (
+                          <select
+                            className="wsc-select"
+                            style={{
+                              width: 175,
+                              color: p?.durationStatus && p.durationStatus !== "full" ? "var(--amber)" : "var(--success)",
+                            }}
+                            value={p?.durationStatus || "full"}
+                            onChange={(e) => onSetDuration(event.id, m.id, e.target.value)}
+                          >
+                            {Object.entries(DURATION_LABELS).map(([val, label]) => (
+                              <option key={val} value={val}>
+                                {label}
+                              </option>
+                            ))}
+                          </select>
+                        )
                       ) : (
                         <span style={{ color: "var(--steel-dim)" }}>—</span>
                       )}
                     </td>
                     {!isBattle && (
                       <td>
+                        {isGuest ? (
+                          <span style={{ fontFamily: "var(--font-mono)", color: "var(--steel)" }}>
+                            {p?.score !== "" && p?.score != null ? fmtNum(p.score) : "—"}
+                          </span>
+                        ) : (
+                          <input
+                            className="wsc-input"
+                            style={{ width: 96 }}
+                            type="number"
+                            placeholder="—"
+                            defaultValue={p?.score ?? ""}
+                            onBlur={(e) => onScore(event.id, m.id, e.target.value)}
+                          />
+                        )}
+                      </td>
+                    )}
+                    {!isGuest && (
+                      <td>
                         <input
                           className="wsc-input"
-                          style={{ width: 96 }}
-                          type="number"
-                          placeholder="—"
-                          defaultValue={p?.score ?? ""}
-                          onBlur={(e) => onScore(event.id, m.id, e.target.value)}
+                          style={{ width: 160 }}
+                          placeholder="e.g. left after 20 min"
+                          defaultValue={p?.note ?? ""}
+                          onBlur={(e) => onNote(event.id, m.id, e.target.value)}
                         />
                       </td>
                     )}
-                    <td>
-                      <input
-                        className="wsc-input"
-                        style={{ width: 160 }}
-                        placeholder="e.g. left after 20 min"
-                        defaultValue={p?.note ?? ""}
-                        onBlur={(e) => onNote(event.id, m.id, e.target.value)}
-                      />
-                    </td>
-                    <td>
-                      <button
-                        className="wsc-btn wsc-btn-icon"
-                        onClick={() => onToggleSignUp(event.id, m.id, false)}
-                        aria-label="Remove from event"
-                        title="Remove from event"
-                      >
-                        <X size={12} color="var(--steel-dim)" />
-                      </button>
-                    </td>
+                    {!isGuest && (
+                      <td>
+                        <button
+                          className="wsc-btn wsc-btn-icon"
+                          onClick={() => onToggleSignUp(event.id, m.id, false)}
+                          aria-label="Remove from event"
+                          title="Remove from event"
+                        >
+                          <X size={12} color="var(--steel-dim)" />
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 );
               })

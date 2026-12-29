@@ -565,7 +565,7 @@ export function TrackerImportModal({ members, growth, onApply, onUndo, onExportB
   );
 }
 
-export function GrowthTab({ members, growth, reliability, onEditMember }) {
+export function GrowthTab({ members, growth, reliability, onEditMember, onInspectMember, isGuest = false }) {
   const lab = useContext(LabyrinthContext);
   const [query, setQuery] = useState("");
   const [quickFilter, setQuickFilter] = useState("all");
@@ -680,7 +680,7 @@ export function GrowthTab({ members, growth, reliability, onEditMember }) {
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
               {[
                 ["all", `All (${members.length})`, members.length],
-                ["flagged", `Flagged (${flaggedCount})`, flaggedCount],
+                ...(!isGuest ? [["flagged", `Flagged (${flaggedCount})`, flaggedCount]] : []),
                 ["missing_troops", `Missing FC/T12 (${missingTroopsCount})`, missingTroopsCount],
                 ["no_lab", `No Labyrinth (${noLabCount})`, noLabCount],
               ]
@@ -710,13 +710,15 @@ export function GrowthTab({ members, growth, reliability, onEditMember }) {
                     >
                       Labyrinth
                     </SortHeader>
-                    <SortHeader sortKeyName="attendance">Attendance</SortHeader>
-                    <SortHeader
-                      sortKeyName="trend"
-                      title="Unreliability trend: recent rate (last 5 sign-ups) vs all-time. Shown from 3 sign-ups."
-                    >
-                      Trend
-                    </SortHeader>
+                    {!isGuest && <SortHeader sortKeyName="attendance">Attendance</SortHeader>}
+                    {!isGuest && (
+                      <SortHeader
+                        sortKeyName="trend"
+                        title="Unreliability trend: recent rate (last 5 sign-ups) vs all-time. Shown from 3 sign-ups."
+                      >
+                        Trend
+                      </SortHeader>
+                    )}
                     <th>Furnace</th>
                     <th style={{ textAlign: "center" }} title="Troop tier & T12 skills (Infantry / Lancer / Marksman)">
                       Troop tier
@@ -725,13 +727,13 @@ export function GrowthTab({ members, growth, reliability, onEditMember }) {
                       FC (I/L/M)
                     </th>
                     <SortHeader sortKeyName="updated">Updated</SortHeader>
-                    <th style={{ width: 32 }}></th>
+                    {!isGuest && <th style={{ width: 32 }}></th>}
                   </tr>
                 </thead>
                 <tbody>
                   {sorted.length === 0 ? (
                     <tr>
-                      <td colSpan={10} style={{ padding: 20 }}>
+                      <td colSpan={isGuest ? 7 : 10} style={{ padding: 20 }}>
                         <EmptyState title="No matches" body="Try a different search." />
                       </td>
                     </tr>
@@ -745,7 +747,8 @@ export function GrowthTab({ members, growth, reliability, onEditMember }) {
                           style={{ cursor: "pointer" }}
                           onClick={() => {
                             setQuery("");
-                            onEditMember(m.id);
+                            if (isGuest) onInspectMember?.(m);
+                            else onEditMember(m.id);
                           }}
                         >
                           <td style={{ fontWeight: 600, whiteSpace: "nowrap" }}>
@@ -764,19 +767,23 @@ export function GrowthTab({ members, growth, reliability, onEditMember }) {
                               <span style={{ color: "var(--steel-dim)" }}>—</span>
                             )}
                           </td>
-                          <td style={{ fontFamily: "var(--font-mono)", color: "var(--steel)", whiteSpace: "nowrap" }}>
-                            {a ? `${a.attended}/${a.signedUp}` : "—"}
-                          </td>
-                          <td style={{ fontFamily: "var(--font-mono)", whiteSpace: "nowrap" }}>
-                            {reliability[m.id]?.trendVisible ? (
-                              <>
-                                {Math.round(reliability[m.id].recent.rate * 100)}%{" "}
-                                <TrendMark trend={reliability[m.id].trend} />
-                              </>
-                            ) : (
-                              <span style={{ color: "var(--steel-dim)" }}>—</span>
-                            )}
-                          </td>
+                          {!isGuest && (
+                            <td style={{ fontFamily: "var(--font-mono)", color: "var(--steel)", whiteSpace: "nowrap" }}>
+                              {a ? `${a.attended}/${a.signedUp}` : "—"}
+                            </td>
+                          )}
+                          {!isGuest && (
+                            <td style={{ fontFamily: "var(--font-mono)", whiteSpace: "nowrap" }}>
+                              {reliability[m.id]?.trendVisible ? (
+                                <>
+                                  {Math.round(reliability[m.id].recent.rate * 100)}%{" "}
+                                  <TrendMark trend={reliability[m.id].trend} />
+                                </>
+                              ) : (
+                                <span style={{ color: "var(--steel-dim)" }}>—</span>
+                              )}
+                            </td>
+                          )}
                           <td style={{ fontFamily: "var(--font-mono)", whiteSpace: "nowrap" }}>{g?.furnaceLevel || "—"}</td>
                           <td style={{ textAlign: "center", whiteSpace: "nowrap" }}>
                             <MergedClassCell classes={g?.classes} mode="tier" />
@@ -789,16 +796,18 @@ export function GrowthTab({ members, growth, reliability, onEditMember }) {
                               {g ? fmtShortDate(g.updatedDate) : "Never"}
                             </span>
                           </td>
-                          <td
-                            style={{ textAlign: "right", whiteSpace: "nowrap" }}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setQuery("");
-                              onEditMember(m.id);
-                            }}
-                          >
-                            <Pencil size={13} color="var(--steel-dim)" />
-                          </td>
+                          {!isGuest && (
+                            <td
+                              style={{ textAlign: "right", whiteSpace: "nowrap" }}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setQuery("");
+                                onEditMember(m.id);
+                              }}
+                            >
+                              <Pencil size={13} color="var(--steel-dim)" />
+                            </td>
+                          )}
                         </tr>
                       );
                     })

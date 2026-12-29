@@ -48,6 +48,7 @@ export default function LiveHiveView({
   onCreateDraft,
   onSendDiscord,
   notify,
+  isGuest = false,
 }) {
   const labyrinthRanks = useContext(LabyrinthContext);
   const wrapRef = useRef(null);
@@ -481,12 +482,12 @@ export default function LiveHiveView({
               {hive.awayMembers.length} away
             </button>
           )}
-          {hive.shieldedCount > 0 && (
+          {!isGuest && hive.shieldedCount > 0 && (
             <span style={{ fontSize: 11, color: "#38BDF8", display: "inline-flex", alignItems: "center", gap: 3, fontFamily: "var(--font-mono)" }}>
               <Shield size={11} /> {hive.shieldedCount}
             </span>
           )}
-          {hive.burningCount > 0 && (
+          {!isGuest && hive.burningCount > 0 && (
             <span style={{ fontSize: 11, color: "#F97316", display: "inline-flex", alignItems: "center", gap: 3, fontFamily: "var(--font-mono)" }}>
               <Flame size={11} /> {hive.burningCount}
             </span>
@@ -536,25 +537,33 @@ export default function LiveHiveView({
           <button type="button" className={`wsc-chip ${showTerritory ? "active" : ""}`} onClick={() => setShowTerritory((v) => !v)}>
             <Shield size={12} /> Territory
           </button>
-          <ActionMenu
-            label="Share / Export"
-            icon={<Download size={13} />}
-            items={[
-              { label: "Send to Discord", icon: <Send size={13} color="var(--frost)" />, onClick: handlePushHiveDiscord },
-              { label: "Export PNG graphic", icon: <ImageIcon size={13} />, onClick: handleExportPng },
-              { label: "Export Excel (.xlsx)", icon: <Download size={13} />, onClick: handleExportExcel },
-            ]}
-          />
-          <button
-            type="button"
-            className={`wsc-btn wsc-btn-sm ${showOptimizer ? "wsc-btn-primary" : ""}`}
-            onClick={() => {
-              setShowOptimizer((v) => !v);
-              setActiveMoveId(null);
-            }}
-          >
-            <Sparkles size={13} /> Suggest Moves
-          </button>
+          {isGuest ? (
+            <button type="button" className="wsc-btn wsc-btn-sm" onClick={handleExportPng} title="Export high-DPI PNG graphic">
+              <ImageIcon size={13} /> Export PNG
+            </button>
+          ) : (
+            <>
+              <ActionMenu
+                label="Share / Export"
+                icon={<Download size={13} />}
+                items={[
+                  { label: "Send to Discord", icon: <Send size={13} color="var(--frost)" />, onClick: handlePushHiveDiscord },
+                  { label: "Export PNG graphic", icon: <ImageIcon size={13} />, onClick: handleExportPng },
+                  { label: "Export Excel (.xlsx)", icon: <Download size={13} />, onClick: handleExportExcel },
+                ]}
+              />
+              <button
+                type="button"
+                className={`wsc-btn wsc-btn-sm ${showOptimizer ? "wsc-btn-primary" : ""}`}
+                onClick={() => {
+                  setShowOptimizer((v) => !v);
+                  setActiveMoveId(null);
+                }}
+              >
+                <Sparkles size={13} /> Suggest Moves
+              </button>
+            </>
+          )}
           <button type="button" className="wsc-btn wsc-btn-sm wsc-btn-icon" onClick={toggleFullscreen} aria-label="Fullscreen">
             {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
           </button>
@@ -633,7 +642,7 @@ export default function LiveHiveView({
         </div>
 
         {/* Right-hand Move Optimizer Panel */}
-        {showOptimizer && opt && (
+        {!isGuest && showOptimizer && opt && (
           <div className="wsc-card" style={{ display: "flex", flexDirection: "column", gap: 10, maxHeight: "76vh" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
               <div style={{ fontWeight: 700, fontSize: 14, display: "flex", alignItems: "center", gap: 6 }}>

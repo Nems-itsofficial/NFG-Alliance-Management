@@ -3,7 +3,7 @@ import { Search, X } from "lucide-react";
 import { fmtPower, matchesSearch } from "../../lib/formatters.js";
 import { LabyrinthTag, MemberTrend, RankBubble } from "./UI.jsx";
 
-export function QuickSearchModal({ members, growth, onSelectMember, onClose }) {
+export function QuickSearchModal({ members, growth, onSelectMember, onClose, isGuest = false }) {
   const [query, setQuery] = useState("");
   const [idx, setIdx] = useState(0);
   const inputRef = useRef(null);
@@ -53,7 +53,7 @@ export function QuickSearchModal({ members, growth, onSelectMember, onClose }) {
           <Search size={15} color="var(--frost)" />
           <input
             ref={inputRef}
-            placeholder="Jump to any member by name, Game ID, or tag…"
+            placeholder={isGuest ? "Jump to any member by name or tag…" : "Jump to any member by name, Game ID, or tag…"}
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -87,7 +87,7 @@ export function QuickSearchModal({ members, growth, onSelectMember, onClose }) {
                 </span>
                 <span style={{ display: "inline-flex", alignItems: "center" }}>
                   <LabyrinthTag id={m.id} />
-                  <MemberTrend id={m.id} />
+                  {!isGuest && <MemberTrend id={m.id} />}
                   {powerById[m.id] ? (
                     <span style={{ color: "var(--steel-dim)", fontFamily: "var(--font-mono)", fontSize: 12 }}>
                       {fmtPower(powerById[m.id])}

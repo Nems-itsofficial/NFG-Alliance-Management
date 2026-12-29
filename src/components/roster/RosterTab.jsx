@@ -208,6 +208,7 @@ function RankGroup({
   onInspectMember,
   lastActivityByMember,
   powerByMember,
+  isGuest = false,
 }) {
   const allSelected = list.length > 0 && list.every((m) => selected.has(m.id));
   return (
@@ -249,8 +250,8 @@ function RankGroup({
                   {c.label}
                 </th>
               ))}
-              <th style={{ width: 34, textAlign: "center" }} title="Notes"></th>
-              <th style={{ width: 38 }}></th>
+              {!isGuest && <th style={{ width: 34, textAlign: "center" }} title="Notes"></th>}
+              {!isGuest && <th style={{ width: 38 }}></th>}
             </tr>
           </thead>
           <tbody>
@@ -273,7 +274,7 @@ function RankGroup({
                   )}
                   <td
                     style={{ fontWeight: 600, cursor: "pointer" }}
-                    onClick={() => (onInspectMember ? onInspectMember(m) : onEdit(m))}
+                    onClick={() => (onInspectMember ? onInspectMember(m) : !isGuest && onEdit?.(m))}
                   >
                     {m.name}
                   </td>
@@ -292,16 +293,20 @@ function RankGroup({
                   <td style={{ color: "var(--steel)", textAlign: "center" }}>
                     {last ? fmtDate(last) : "No data"}
                   </td>
-                  <td
-                    style={{ textAlign: "center", cursor: hasNotes ? "pointer" : undefined }}
-                    title={hasNotes ? m.notes : undefined}
-                    onClick={hasNotes ? () => (onInspectMember ? onInspectMember(m) : onEdit(m)) : undefined}
-                  >
-                    {hasNotes ? <StickyNote size={13} color="var(--frost)" /> : null}
-                  </td>
-                  <td style={{ textAlign: "right", cursor: "pointer" }} onClick={() => onEdit(m)}>
-                    <Pencil size={13} color="var(--steel-dim)" />
-                  </td>
+                  {!isGuest && (
+                    <td
+                      style={{ textAlign: "center", cursor: hasNotes ? "pointer" : undefined }}
+                      title={hasNotes ? m.notes : undefined}
+                      onClick={hasNotes ? () => (onInspectMember ? onInspectMember(m) : onEdit?.(m)) : undefined}
+                    >
+                      {hasNotes ? <StickyNote size={13} color="var(--frost)" /> : null}
+                    </td>
+                  )}
+                  {!isGuest && (
+                    <td style={{ textAlign: "right", cursor: "pointer" }} onClick={() => onEdit?.(m)}>
+                      <Pencil size={13} color="var(--steel-dim)" />
+                    </td>
+                  )}
                 </tr>
               );
             })}
@@ -312,7 +317,7 @@ function RankGroup({
   );
 }
 
-export function RosterTab({ members, growth, lastActivityByMember, rankLabels, onEdit, onInspectMember, onBulkLeave }) {
+export function RosterTab({ members, growth, lastActivityByMember, rankLabels, onEdit, onInspectMember, onBulkLeave, isGuest = false }) {
   const [query, setQuery] = useState("");
   const [rankFilter, setRankFilter] = useState("all");
   const [roleFilter, setRoleFilter] = useState("all");
@@ -440,18 +445,19 @@ export function RosterTab({ members, growth, lastActivityByMember, rankLabels, o
             </option>
           ))}
         </select>
-        {!selectMode ? (
-          <button className="wsc-btn wsc-btn-sm" onClick={() => setSelectMode(true)}>
-            <CheckSquare size={13} /> Select
-          </button>
-        ) : (
-          <button className="wsc-btn wsc-btn-sm" onClick={exitSelectMode}>
-            <X size={13} /> Cancel
-          </button>
-        )}
+        {!isGuest &&
+          (!selectMode ? (
+            <button className="wsc-btn wsc-btn-sm" onClick={() => setSelectMode(true)}>
+              <CheckSquare size={13} /> Select
+            </button>
+          ) : (
+            <button className="wsc-btn wsc-btn-sm" onClick={exitSelectMode}>
+              <X size={13} /> Cancel
+            </button>
+          ))}
       </div>
 
-      {(missingIdCount > 0 || missingRoleCount > 0 || quickFilter !== "all") && (
+      {!isGuest && (missingIdCount > 0 || missingRoleCount > 0 || quickFilter !== "all") && (
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 14 }}>
           {[
             ["all", `All (${roster.length})`, roster.length],
@@ -517,6 +523,7 @@ export function RosterTab({ members, growth, lastActivityByMember, rankLabels, o
             }
             lastActivityByMember={lastActivityByMember}
             powerByMember={powerByMember}
+            isGuest={isGuest}
           />
         ))
       )}

@@ -17,6 +17,7 @@ export function MemberDrawer({
   onEditRoster,
   onEditGrowth,
   notify,
+  isGuest = false,
 }) {
   const lab = useContext(LabyrinthContext)[member?.id];
   const rel = useContext(ReliabilityContext)[member?.id];
@@ -28,7 +29,11 @@ export function MemberDrawer({
   const [combatErr, setCombatErr] = useState("");
 
   useEffect(() => {
-    if (!member?.id) return;
+    if (!member?.id || isGuest) {
+      setCombat(null);
+      setCombatLoading(false);
+      return;
+    }
     let active = true;
     setCombat(null);
     setCombatErr("");
@@ -46,7 +51,7 @@ export function MemberDrawer({
     return () => {
       active = false;
     };
-  }, [member?.id]);
+  }, [member?.id, isGuest]);
 
   const refreshPlayerGear = async () => {
     if (!member?.gameId) return;
@@ -142,13 +147,25 @@ export function MemberDrawer({
               <h3 style={{ margin: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{member.name}</h3>
             </div>
             <div style={{ fontSize: 12, color: "var(--steel-dim)", marginTop: 4, fontFamily: "var(--font-mono)" }}>
-              {member.gameId ? `ID ${member.gameId}` : "No Game ID"}
-              {effJoin ? (
+              {isGuest ? (
+                effJoin ? (
+                  <>
+                    Tenure <TenureLabel joinDate={effJoin} endDate={member.leftDate || null} />
+                  </>
+                ) : (
+                  "Active member"
+                )
+              ) : (
                 <>
-                  {" · Tenure "}
-                  <TenureLabel joinDate={effJoin} endDate={member.leftDate || null} />
+                  {member.gameId ? `ID ${member.gameId}` : "No Game ID"}
+                  {effJoin ? (
+                    <>
+                      {" · Tenure "}
+                      <TenureLabel joinDate={effJoin} endDate={member.leftDate || null} />
+                    </>
+                  ) : null}
                 </>
-              ) : null}
+              )}
             </div>
           </div>
           <button className="wsc-btn wsc-btn-icon" onClick={onClose} aria-label="Close drawer">
@@ -156,7 +173,8 @@ export function MemberDrawer({
           </button>
         </div>
 
-        <div style={{ display: "flex", gap: 8, marginBottom: 16, flexWrap: "wrap" }}>
+        {!isGuest && (
+          <div style={{ display: "flex", gap: 8, marginBottom: 16, flexWrap: "wrap" }}>
           <button
             className="wsc-btn wsc-btn-sm wsc-btn-primary"
             onClick={() => {
@@ -186,7 +204,8 @@ export function MemberDrawer({
               {refreshingSingle ? "Syncing…" : "Live Gear"}
             </button>
           )}
-        </div>
+          </div>
+        )}
 
         <div className="wsc-grid" style={{ gridTemplateColumns: "1fr 1fr", marginBottom: 14 }}>
           <div className="wsc-class-block" style={{ margin: 0 }}>
@@ -209,7 +228,7 @@ export function MemberDrawer({
           </div>
         </div>
 
-        {(combat?.mapX != null && combat?.mapY != null) || isShielded || isBurning ? (
+        {!isGuest && ((combat?.mapX != null && combat?.mapY != null) || isShielded || isBurning) ? (
           <div
             style={{
               display: "flex",
@@ -252,20 +271,24 @@ export function MemberDrawer({
         <div className="wsc-class-block">
           <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}>
             <Shield size={13} color="var(--frost)" />
-            <div className="wsc-class-title" style={{ margin: 0 }}>Roles, Tags &amp; Notes</div>
+            <div className="wsc-class-title" style={{ margin: 0 }}>
+              {isGuest ? "Roles & Search Tags" : "Roles, Tags & Notes"}
+            </div>
           </div>
-          <div style={{ marginBottom: 8 }}>
+          <div style={{ marginBottom: (member.aliases || []).length > 0 || !isGuest ? 8 : 0 }}>
             <RoleBadge label={member.customRole} />
           </div>
           {(member.aliases || []).length > 0 && (
-            <div style={{ fontSize: 12, color: "var(--steel)", marginBottom: 6 }}>
+            <div style={{ fontSize: 12, color: "var(--steel)", marginBottom: isGuest ? 0 : 6 }}>
               <span style={{ color: "var(--steel-dim)" }}>Search tags: </span>
               {member.aliases.join(", ")}
             </div>
           )}
-          <div style={{ fontSize: 12.5, color: "var(--steel-dim)", lineHeight: 1.45 }}>
-            {member.notes || "No officer notes."}
-          </div>
+          {!isGuest && (
+            <div style={{ fontSize: 12.5, color: "var(--steel-dim)", lineHeight: 1.45 }}>
+              {member.notes || "No officer notes."}
+            </div>
+          )}
         </div>
 
         <div className="wsc-class-block">
@@ -301,7 +324,8 @@ export function MemberDrawer({
           </div>
         </div>
 
-        {/* Combat Power Breakdown, Hero Gear & Chief Gear (lazy-loaded) */}
+        {/* Combat Power Breakdown, Hero Gear & Chief Gear (lazy-loaded, officers only) */}
+        {!isGuest && (
         <div className="wsc-class-block">
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8, gap: 6 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -467,14 +491,17 @@ export function MemberDrawer({
             </div>
           )}
         </div>
+        )}
 
         <div className="wsc-class-block">
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
               <CalendarDays size={13} color="var(--frost)" />
-              <div className="wsc-class-title" style={{ margin: 0 }}>Attendance &amp; Reliability</div>
+              <div className="wsc-class-title" style={{ margin: 0 }}>
+                {isGuest ? "Event History" : "Attendance & Reliability"}
+              </div>
             </div>
-            {rel?.trendVisible && (
+            {!isGuest && rel?.trendVisible && (
               <span style={{ fontFamily: "var(--font-mono)", fontSize: 12 }}>
                 <span style={{ color: rel.flagged ? "var(--danger)" : "var(--steel)" }}>
                   {Math.round(rel.recent.rate * 100)}%
@@ -483,7 +510,7 @@ export function MemberDrawer({
               </span>
             )}
           </div>
-          {rel && breakdownParts(rel.recent).length > 0 && (
+          {!isGuest && rel && breakdownParts(rel.recent).length > 0 && (
             <div style={{ fontSize: 12, color: rel.flagged ? "var(--danger)" : "var(--amber)", marginBottom: 8 }}>
               Recent: {breakdownParts(rel.recent).join(" · ")}
             </div>
@@ -514,7 +541,7 @@ export function MemberDrawer({
                     </div>
                     <div style={{ color: "var(--steel-dim)", fontSize: 11 }}>
                       {fmtDate(ev.date)}
-                      {p.note ? ` · ${p.note}` : ""}
+                      {!isGuest && p.note ? ` · ${p.note}` : ""}
                     </div>
                   </div>
                   <span
