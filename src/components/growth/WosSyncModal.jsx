@@ -38,9 +38,26 @@ export function WosSyncModal({
   const [rows, setRows] = useState(null);
   const [missingActive, setMissingActive] = useState([]);
   const [partialGuard, setPartialGuard] = useState(false);
-  const [markMissingLeft, setMarkMissingLeft] = useState(false);
+  const [selectedMissingIds, setSelectedMissingIds] = useState(() => new Set());
   const [renameNames, setRenameNames] = useState(true);
   const [lastResult, setLastResult] = useState(null); // { summary, snapshot }
+
+  const toggleMissingId = (id) => {
+    setSelectedMissingIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleAllMissing = (checked) => {
+    if (!checked || partialGuard) {
+      setSelectedMissingIds(new Set());
+    } else {
+      setSelectedMissingIds(new Set(missingActive.map((m) => m.id)));
+    }
+  };
 
   const refreshUsage = async () => {
     if (!hasKey) return;
@@ -111,7 +128,7 @@ export function WosSyncModal({
       setRows(matched.rows);
       setMissingActive(matched.missingActive);
       setPartialGuard(matched.partialGuardTriggered);
-      setMarkMissingLeft(false);
+      setSelectedMissingIds(new Set());
       setSyncMeta({
         allianceName: res.alliance?.name || allianceTag,
         memberCount: rawMembers.length,
@@ -207,6 +224,9 @@ export function WosSyncModal({
         if (r.api.rank && r.api.rank !== m.rank) rankChanges += 1;
       }
     }
+    const selectedMissingCount = partialGuard
+      ? 0
+      : missingActive.filter((m) => selectedMissingIds.has(m.id)).length;
     return {
       total: updates + newCount,
       updates,
@@ -214,9 +234,9 @@ export function WosSyncModal({
       renames,
       rankChanges,
       conflicts,
-      markLeft: markMissingLeft && !partialGuard ? missingActive.length : 0,
+      markLeft: selectedMissingCount,
     };
-  }, [rows, renameNames, markMissingLeft, partialGuard, missingActive]);
+  }, [rows, renameNames, selectedMissingIds, partialGuard, missingActive]);
 
   const handleApply = async () => {
     if (!rows || !planSummary || (planSummary.total === 0 && planSummary.markLeft === 0)) return;
@@ -326,9 +346,11 @@ export function WosSyncModal({
         });
       }
 
-      if (markMissingLeft && !partialGuard) {
+      if (!partialGuard && selectedMissingIds.size > 0) {
         for (const miss of missingActive) {
-          memberUpdates.push({ id: miss.id, status: "left", left_date: today });
+          if (selectedMissingIds.has(miss.id)) {
+            memberUpdates.push({ id: miss.id, status: "left", left_date: today });
+          }
         }
       }
 
@@ -618,17 +640,99 @@ export function WosSyncModal({
                 <input
                   type="checkbox"
                   disabled={partialGuard}
-                  checked={markMissingLeft && !partialGuard}
-                  onChange={(e) => setMarkMissingLeft(e.target.checked)}
+                  checked={
+                    !partialGuard &&
+                    missingActive.length > 0 &&
+                    missingActive.every((m) => selectedMissingIds.has(m.id))
+                  }
+                  onChange={(e) => toggleAllMissing(e.target.checked)}
                 />
-                Mark {missingActive.length} missing member{missingActive.length !== 1 ? "s" : ""} as left
+                {missingActive.length === 1
+                  ? "Mark 1 missing member as left"
+                  : `Mark all ${missingActive.length} missing as left`}
               </label>
             )}
           </div>
 
-          <div className="wsc-table-wrap wsc-scroll" style={{ maxHeight: 360 }}>
+          {missingActive.length > 0 && (
+            <div
+              style={{
+                background: "var(--surface-sub)",
+                border: "1px solid rgba(242, 201, 76, 0.4)",
+                borderRadius: 10,
+                padding: "9px 12px",
+              }}
+            >
+              <div style={{ fontSize: 12, fontWeight: 600, color: "var(--amber)", marginBottom: 6 }}>
+                Not in live game roster ({missingActive.length}) — select anyone who actually left (others stay active):
+              </div>
+              <div className="wsc-scroll" style={{ maxHeight: 130, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 }}>
+                {missingActive.map((miss) => {
+                  const checked = !partialGuard && selectedMissingIds.has(miss.id);
+                  return (
+                    <label
+                      key={miss.id}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                        padding: "5px 8px",
+                        borderRadius: 7,
+                        cursor: partialGuard ? "not-allowed" : "pointer",
+                        opacity: partialGuard ? 0.5 : 1,
+                        background: checked ? "rgba(236, 104, 91, 0.12)" : "transparent",
+                        fontSize: 12.5,
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        disabled={partialGuard}
+                        checked={checked}
+                        onChange={() => toggleMissingId(miss.id)}
+                      />
+                      <span
+                        style={{
+                          fontFamily: "var(--font-mono)",
+                          fontSize: 11,
+                          fontWeight: 700,
+                          color: "var(--frost)",
+                          minWidth: 24,
+                        }}
+                      >
+                        {miss.rank || "—"}
+                      </span>
+                      <span style={{ fontWeight: 600, color: "var(--white)" }}>{miss.name}</span>
+                      <span style={{ fontSize: 11, color: "var(--steel-dim)", fontFamily: "var(--font-mono)" }}>
+                        {miss.gameId ? `ID ${miss.gameId}` : "No Game ID"}
+                      </span>
+                      <span
+                        style={{
+                          marginLeft: "auto",
+                          fontSize: 11,
+                          fontWeight: 600,
+                          color: checked ? "var(--danger)" : "var(--steel-dim)",
+                        }}
+                      >
+                        {checked ? "Will mark left" : "Keep active"}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div
+            className="wsc-scroll"
+            style={{
+              maxHeight: 340,
+              overflow: "auto",
+              border: "1px solid var(--border-soft)",
+              borderRadius: 10,
+            }}
+          >
             <table className="wsc-table">
-              <thead>
+              <thead style={{ position: "sticky", top: 0, zIndex: 2, background: "var(--panel-solid)" }}>
                 <tr>
                   <th style={{ width: 32 }}></th>
                   <th>Game Member</th>
@@ -702,9 +806,20 @@ export function WosSyncModal({
             </table>
           </div>
 
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 6 }}>
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: 8,
+              flexWrap: "wrap",
+              marginTop: 6,
+              paddingTop: 10,
+              borderTop: "1px solid var(--border-soft)",
+            }}
+          >
             <div style={{ fontSize: 12, color: "var(--steel-dim)" }}>
-              {planSummary.updates} update · {planSummary.newCount} new · {planSummary.rankChanges} rank change
+              {planSummary.updates} update{planSummary.updates !== 1 ? "s" : ""} · {planSummary.newCount} new · {planSummary.rankChanges} rank change
               {planSummary.rankChanges !== 1 ? "s" : ""} · {planSummary.renames} rename
               {planSummary.renames !== 1 ? "s" : ""}
               {planSummary.markLeft ? ` · ${planSummary.markLeft} mark left` : ""}
