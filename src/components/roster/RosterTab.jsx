@@ -451,22 +451,26 @@ export function RosterTab({ members, growth, lastActivityByMember, rankLabels, o
         )}
       </div>
 
-      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 14 }}>
-        {[
-          ["all", `All (${roster.length})`],
-          ["no_id", `Missing Game ID (${missingIdCount})`],
-          ["no_role", `Missing Role (${missingRoleCount})`],
-        ].map(([k, lbl]) => (
-          <button
-            key={k}
-            type="button"
-            className={`wsc-chip ${quickFilter === k ? "active" : ""}`}
-            onClick={() => setQuickFilter(k)}
-          >
-            {lbl}
-          </button>
-        ))}
-      </div>
+      {(missingIdCount > 0 || missingRoleCount > 0 || quickFilter !== "all") && (
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 14 }}>
+          {[
+            ["all", `All (${roster.length})`, roster.length],
+            ["no_id", `Missing Game ID (${missingIdCount})`, missingIdCount],
+            ["no_role", `Missing Role (${missingRoleCount})`, missingRoleCount],
+          ]
+            .filter(([k, , count]) => k === "all" || count > 0 || quickFilter === k)
+            .map(([k, lbl]) => (
+              <button
+                key={k}
+                type="button"
+                className={`wsc-chip ${quickFilter === k ? "active" : ""}`}
+                onClick={() => setQuickFilter(k)}
+              >
+                {lbl}
+              </button>
+            ))}
+        </div>
+      )}
 
       {selectMode && selected.size > 0 && (
         <div className="wsc-bulk-bar">
