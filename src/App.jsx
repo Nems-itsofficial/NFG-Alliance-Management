@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { LogOut, Moon, Plus, RefreshCw, Search, Settings, Snowflake, Sun, Upload, Zap } from "lucide-react";
+import { LogOut, Moon, Plus, Search, Settings, Snowflake, Sun, Upload, Zap } from "lucide-react";
 import { supabase } from "./supabaseClient.js";
 import Login from "./Login.jsx";
 import "./styles/theme.css";
@@ -101,7 +101,6 @@ export default function App() {
   const [growthPreset, setGrowthPreset] = useState(null);
   const [inspectMember, setInspectMember] = useState(null);
   const [showQuickSearch, setShowQuickSearch] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try {
       return window.localStorage.getItem("wsc_sidebar_collapsed") === "1";
@@ -171,8 +170,6 @@ export default function App() {
     if (!silent) {
       setLoading(true);
       setLoadError("");
-    } else {
-      setRefreshing(true);
     }
     try {
       const data = await fetchAllData();
@@ -215,7 +212,6 @@ export default function App() {
       return false;
     } finally {
       if (!silent) setLoading(false);
-      else setRefreshing(false);
     }
   }, [notify]);
 
@@ -1211,18 +1207,6 @@ export default function App() {
                   title="Quick search member (Ctrl+K)"
                 >
                   <Search size={15} />
-                </button>
-                <button
-                  className="wsc-btn wsc-btn-icon"
-                  disabled={refreshing}
-                  onClick={async () => {
-                    const ok = await loadAll({ silent: true });
-                    if (ok) notify("Synced latest data.", "ok");
-                  }}
-                  aria-label="Reload saved data"
-                  title="Reload saved app data (multi-officer refresh)"
-                >
-                  <RefreshCw size={15} className={refreshing ? "wsc-spin" : ""} />
                 </button>
                 {tab === "dashboard" && (
                   <button className="wsc-btn wsc-btn-sm" onClick={() => setShowConfig(true)} aria-label="Settings">
