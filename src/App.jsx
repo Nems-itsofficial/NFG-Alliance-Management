@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { LogOut, Moon, Plus, RefreshCw, Search, Settings, Snowflake, Sun, Upload } from "lucide-react";
+import { LogOut, Moon, Plus, RefreshCw, Search, Settings, Snowflake, Sun, Upload, Zap } from "lucide-react";
 import { supabase } from "./supabaseClient.js";
 import Login from "./Login.jsx";
 import "./styles/theme.css";
@@ -1219,8 +1219,8 @@ export default function App() {
                     const ok = await loadAll({ silent: true });
                     if (ok) notify("Synced latest data.", "ok");
                   }}
-                  aria-label="Refresh alliance data"
-                  title="Refresh latest data (multi-officer sync)"
+                  aria-label="Reload saved data"
+                  title="Reload saved app data (multi-officer refresh)"
                 >
                   <RefreshCw size={15} className={refreshing ? "wsc-spin" : ""} />
                 </button>
@@ -1240,9 +1240,9 @@ export default function App() {
                       className="wsc-btn"
                       style={{ borderColor: "var(--frost-border)", color: "var(--frost)" }}
                       onClick={() => setShowWosSync(true)}
-                      title="Sync Roster, Troops, Gear & Hive from Whiteout Stats API"
+                      title="Pull live Roster, Troops, Gear & Hive from Whiteout Stats API"
                     >
-                      <RefreshCw size={13} /> Sync from Game
+                      <Zap size={13} /> Game Sync
                     </button>
                     <button className="wsc-btn" onClick={() => setShowImport(true)} disabled={roster.length === 0}>
                       <Upload size={13} /> Import tracker

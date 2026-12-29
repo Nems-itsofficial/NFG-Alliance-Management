@@ -144,46 +144,23 @@ export function ConfigModal({
   return (
     <Modal title="Alliance settings & data" onClose={onClose}>
       <div className="wsc-tabs" style={{ marginBottom: 18, width: "100%" }}>
-        <button
-          type="button"
-          className={`wsc-tab ${section === "general" ? "active" : ""}`}
-          style={{ flex: 1, justifyContent: "center" }}
-          onClick={() => setSection("general")}
-        >
-          <Settings size={13} /> General
-        </button>
-        <button
-          type="button"
-          className={`wsc-tab ${section === "ranks" ? "active" : ""}`}
-          style={{ flex: 1, justifyContent: "center" }}
-          onClick={() => setSection("ranks")}
-        >
-          <Shield size={13} /> Ranks
-        </button>
-        <button
-          type="button"
-          className={`wsc-tab ${section === "discord" ? "active" : ""}`}
-          style={{ flex: 1, justifyContent: "center" }}
-          onClick={() => setSection("discord")}
-        >
-          <Send size={13} /> Discord
-        </button>
-        <button
-          type="button"
-          className={`wsc-tab ${section === "api" ? "active" : ""}`}
-          style={{ flex: 1, justifyContent: "center" }}
-          onClick={() => setSection("api")}
-        >
-          <KeyRound size={13} /> Game API
-        </button>
-        <button
-          type="button"
-          className={`wsc-tab ${section === "data" ? "active" : ""}`}
-          style={{ flex: 1, justifyContent: "center" }}
-          onClick={() => setSection("data")}
-        >
-          <Database size={13} /> Exports
-        </button>
+        {[
+          { id: "general", label: "General", Icon: Settings },
+          { id: "ranks", label: "Ranks", Icon: Shield },
+          { id: "discord", label: "Discord", Icon: Send },
+          { id: "api", label: "Game API", Icon: KeyRound },
+          { id: "data", label: "Exports", Icon: Database },
+        ].map(({ id, label, Icon }) => (
+          <button
+            key={id}
+            type="button"
+            className={`wsc-tab ${section === id ? "active" : ""}`}
+            style={{ flex: "1 1 auto", justifyContent: "center", padding: "6px 7px", fontSize: 12, gap: 4 }}
+            onClick={() => setSection(id)}
+          >
+            <Icon size={12} /> {label}
+          </button>
+        ))}
       </div>
 
       {section === "general" && (

@@ -529,6 +529,9 @@ html[data-theme="day"] {
 .wsc-tabs {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
+  max-width: 100%;
+  box-sizing: border-box;
   gap: 3px;
   padding: 3px;
   background: var(--surface-sub);
