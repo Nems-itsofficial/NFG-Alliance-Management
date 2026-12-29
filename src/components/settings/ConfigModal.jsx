@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Database, Download, Plus, Save, Send, Settings, Shield, Trash2, Upload } from "lucide-react";
+import { Database, Download, Eye, EyeOff, KeyRound, Plus, Save, Send, Settings, Shield, Trash2, Upload } from "lucide-react";
 import { RANKS_DESC } from "../../lib/constants.js";
 import {
   DISCORD_CHANNEL_CATEGORIES,
@@ -7,7 +7,8 @@ import {
   maskDiscordWebhookUrl,
   pushToDiscord,
 } from "../../lib/discordPush.js";
-import { uid } from "../../lib/formatters.js";
+import { fmtNum, uid } from "../../lib/formatters.js";
+import { invokeWosSync, maskWosApiKey } from "../../lib/wosSync.js";
 import { Modal, RankBadge } from "../common/UI.jsx";
 
 export function ConfigModal({
@@ -35,6 +36,13 @@ export function ConfigModal({
   const [hookStatus, setHookStatus] = useState("");
   const [hookErr, setHookErr] = useState("");
   const [testingHookId, setTestingHookId] = useState("");
+  const [wosKey, setWosKey] = useState(config.wosApiConfig?.apiKey || "");
+  const [wosStateId, setWosStateId] = useState(config.wosApiConfig?.stateId || "713");
+  const [wosTag, setWosTag] = useState(config.wosApiConfig?.allianceTag || "NFG");
+  const [showWosKey, setShowWosKey] = useState(false);
+  const [wosTestMsg, setWosTestMsg] = useState("");
+  const [wosTestErr, setWosTestErr] = useState("");
+  const [wosTesting, setWosTesting] = useState(false);
   const [importMsg, setImportMsg] = useState("");
   const [busyExport, setBusyExport] = useState("");
   const fileRef = useRef(null);
@@ -82,6 +90,22 @@ export function ConfigModal({
       setHookErr(`Test failed for #${ch.name}: ${err?.message || "unknown error"}`);
     } finally {
       setTestingHookId("");
+    }
+  };
+
+  const testWosKey = async () => {
+    setWosTestMsg("");
+    setWosTestErr("");
+    setWosTesting(true);
+    try {
+      const data = await invokeWosSync({ action: "usage", ...(wosKey.trim() ? { testKey: wosKey.trim() } : {}) });
+      setWosTestMsg(
+        `Connected! Quota: ${fmtNum(data.daily?.remaining ?? 0)} / ${fmtNum(data.daily?.limit ?? 5000)} daily left · ${data.minute?.remaining ?? "—"} / ${data.minute?.limit ?? 60} min.`
+      );
+    } catch (err) {
+      setWosTestErr(err?.message || "Connection test failed.");
+    } finally {
+      setWosTesting(false);
     }
   };
 
@@ -143,6 +167,14 @@ export function ConfigModal({
           onClick={() => setSection("discord")}
         >
           <Send size={13} /> Discord
+        </button>
+        <button
+          type="button"
+          className={`wsc-tab ${section === "api" ? "active" : ""}`}
+          style={{ flex: 1, justifyContent: "center" }}
+          onClick={() => setSection("api")}
+        >
+          <KeyRound size={13} /> Game API
         </button>
         <button
           type="button"
@@ -326,6 +358,71 @@ export function ConfigModal({
         </div>
       )}
 
+      {section === "api" && (
+        <div>
+          <div style={{ fontSize: 12, color: "var(--steel-dim)", marginBottom: 12, lineHeight: 1.45 }}>
+            Connects Alliance Command to <strong style={{ color: "var(--steel)" }}>Whiteout Stats API</strong> through
+            your private Supabase Edge Function (<code style={{ fontFamily: "var(--font-mono)" }}>wos-sync</code>).
+            Your key is never exposed in browser code or GitHub.
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+            <div className="wsc-field">
+              <label className="wsc-label">State ID</label>
+              <input
+                className="wsc-input"
+                style={{ fontFamily: "var(--font-mono)" }}
+                value={wosStateId}
+                onChange={(e) => setWosStateId(e.target.value)}
+                placeholder="713"
+              />
+            </div>
+            <div className="wsc-field">
+              <label className="wsc-label">Alliance Tag (case-sensitive)</label>
+              <input
+                className="wsc-input"
+                style={{ fontFamily: "var(--font-mono)" }}
+                value={wosTag}
+                onChange={(e) => setWosTag(e.target.value)}
+                placeholder="NFG"
+              />
+            </div>
+          </div>
+          <div className="wsc-field">
+            <label className="wsc-label">
+              Whiteout Stats API Key {wosKey ? `(${maskWosApiKey(wosKey)})` : ""}
+            </label>
+            <div style={{ display: "flex", gap: 6 }}>
+              <input
+                className="wsc-input"
+                style={{ flex: 1, fontFamily: "var(--font-mono)", fontSize: 12 }}
+                type={showWosKey ? "text" : "password"}
+                value={wosKey}
+                onChange={(e) => setWosKey(e.target.value)}
+                placeholder="wos_..."
+              />
+              <button
+                type="button"
+                className="wsc-btn wsc-btn-sm"
+                onClick={() => setShowWosKey((v) => !v)}
+                aria-label={showWosKey ? "Hide API key" : "Show API key"}
+              >
+                {showWosKey ? <EyeOff size={13} /> : <Eye size={13} />}
+              </button>
+            </div>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <button type="button" className="wsc-btn wsc-btn-sm" disabled={wosTesting} onClick={testWosKey}>
+              <KeyRound size={12} /> {wosTesting ? "Testing…" : "Test & Check Quota"}
+            </button>
+            <span style={{ fontSize: 11.5, color: "var(--steel-dim)" }}>
+              Click &quot;Save settings&quot; below to persist changes.
+            </span>
+          </div>
+          {wosTestErr && <div style={{ color: "var(--danger)", fontSize: 12, marginTop: 8 }}>{wosTestErr}</div>}
+          {wosTestMsg && <div style={{ color: "var(--frost)", fontSize: 12, marginTop: 8 }}>{wosTestMsg}</div>}
+        </div>
+      )}
+
       {section === "data" && (
         <div>
           <div className="wsc-class-block" style={{ marginBottom: 12 }}>
@@ -395,6 +492,11 @@ export function ConfigModal({
                 leaverRetentionDays: retention,
                 rankLabels,
                 discordWebhooks,
+                wosApiConfig: {
+                  apiKey: wosKey.trim(),
+                  stateId: wosStateId.trim() || "713",
+                  allianceTag: wosTag.trim() || "NFG",
+                },
               })
             }
           >

@@ -4,8 +4,10 @@ import {
   bearMapToRow,
   bearProfileToRow,
   canyonToRow,
+  combatStatsToRow,
   customToRow,
   eventToRow,
+  fetchAllCombatStats,
   fetchAllData,
   fetchBearData,
   foundryToRow,
@@ -39,6 +41,7 @@ export async function exportBackupJson({
 }) {
   let finalBearMaps = bearMaps;
   let finalBearProfiles = bearProfiles;
+  let finalCombatStats = [];
   if (!Array.isArray(finalBearMaps) || !Array.isArray(finalBearProfiles)) {
     try {
       const freshBear = await fetchBearData();
@@ -48,6 +51,11 @@ export async function exportBackupJson({
       finalBearMaps = finalBearMaps || [];
       finalBearProfiles = finalBearProfiles || [];
     }
+  }
+  try {
+    finalCombatStats = await fetchAllCombatStats();
+  } catch {
+    finalCombatStats = [];
   }
   const payload = {
     config,
@@ -60,8 +68,9 @@ export async function exportBackupJson({
     customAssignments,
     bearMaps: finalBearMaps,
     bearProfiles: finalBearProfiles,
+    memberCombatStats: finalCombatStats,
     exportedAt: new Date().toISOString(),
-    version: 3,
+    version: 4,
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
@@ -88,10 +97,12 @@ export async function importBackupJson(file, fallbackConfig) {
   const oldCustom = data.customAssignments || [];
   const oldBearMaps = data.bearMaps || [];
   const oldBearProfiles = data.bearProfiles || [];
+  const oldCombatStats = data.memberCombatStats || [];
   const cfg = data.config || fallbackConfig;
 
   for (const [table, col] of [
     ["participation", "id"],
+    ["member_combat_stats", "member_id"],
     ["bear_profiles", "member_id"],
     ["bear_maps", "id"],
     ["growth", "member_id"],
@@ -184,6 +195,13 @@ export async function importBackupJson(file, fallbackConfig) {
     if (error) throw new Error(`Failed restoring bear profile: ${error.message}`);
   }
 
+  for (const cs of oldCombatStats) {
+    const newMemberId = memberIdMap[cs.memberId];
+    if (!newMemberId) continue;
+    const { error } = await supabase.from("member_combat_stats").insert(combatStatsToRow({ ...cs, memberId: newMemberId }));
+    if (error) throw new Error(`Failed restoring combat stats: ${error.message}`);
+  }
+
   const { error: cfgErr } = await supabase
     .from("settings")
     .update({
@@ -193,6 +211,7 @@ export async function importBackupJson(file, fallbackConfig) {
       leaver_retention_days: cfg.leaverRetentionDays,
       rank_labels: cfg.rankLabels || {},
       discord_webhooks: Array.isArray(cfg.discordWebhooks) ? cfg.discordWebhooks : [],
+      wos_api_config: cfg.wosApiConfig && typeof cfg.wosApiConfig === "object" ? cfg.wosApiConfig : {},
     })
     .eq("id", 1);
   if (cfgErr) throw new Error(`Failed restoring settings: ${cfgErr.message}`);

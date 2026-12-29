@@ -32,6 +32,8 @@ import {
   rowToPart,
   runTrackerImport,
   runTrackerUndo,
+  runWosSyncApply,
+  runWosSyncUndo,
 } from "./lib/supabaseApi.js";
 import {
   exportCanyonTemplate,
@@ -51,6 +53,7 @@ import { ToastStack } from "./components/common/UI.jsx";
 import { Dashboard } from "./components/dashboard/Dashboard.jsx";
 import { LeaversTab, MemberModal, RosterTab } from "./components/roster/RosterTab.jsx";
 import { GrowthTab, LogGrowthModal, TrackerImportModal } from "./components/growth/GrowthTab.jsx";
+import { WosSyncModal } from "./components/growth/WosSyncModal.jsx";
 import { EventDetail, EventModal, EventsTab } from "./components/events/EventsTab.jsx";
 import { AssignmentsTab } from "./components/assignments/AssignmentsTab.jsx";
 import { ConfigModal } from "./components/settings/ConfigModal.jsx";
@@ -69,6 +72,7 @@ export default function App() {
     leaverRetentionDays: 90,
     rankLabels: {},
     discordWebhooks: [],
+    wosApiConfig: {},
   });
   const [members, setMembers] = useState([]);
   const [growth, setGrowth] = useState([]);
@@ -93,6 +97,7 @@ export default function App() {
   const [openEvent, setOpenEvent] = useState(null);
   const [openPlanRequest, setOpenPlanRequest] = useState(null);
   const [showImport, setShowImport] = useState(false);
+  const [showWosSync, setShowWosSync] = useState(false);
   const [growthPreset, setGrowthPreset] = useState(null);
   const [inspectMember, setInspectMember] = useState(null);
   const [showQuickSearch, setShowQuickSearch] = useState(false);
@@ -317,6 +322,7 @@ export default function App() {
           leaver_retention_days: next.leaverRetentionDays,
           rank_labels: next.rankLabels || {},
           discord_webhooks: Array.isArray(next.discordWebhooks) ? next.discordWebhooks : [],
+          wos_api_config: next.wosApiConfig && typeof next.wosApiConfig === "object" ? next.wosApiConfig : {},
         })
         .eq("id", 1);
       if (error) {
@@ -932,6 +938,55 @@ export default function App() {
   const roster = members.filter((m) => m.status !== "left");
   const leaverCount = members.filter((m) => m.status === "left").length;
 
+  const applyWosSync = useCallback(
+    async (plan) => {
+      const { out, snapshot } = await runWosSyncApply(supabase, plan, { members, growth });
+      if (out.newMembers.length > 0) setMembers((prev) => [...prev, ...out.newMembers]);
+      if (Object.keys(out.memberPatches).length > 0) {
+        setMembers((prev) => prev.map((m) => (out.memberPatches[m.id] ? { ...m, ...out.memberPatches[m.id] } : m)));
+      }
+      if (out.growthRows.length > 0) {
+        setGrowth((prev) => {
+          const map = {};
+          prev.forEach((g) => {
+            map[g.memberId] = g;
+          });
+          out.growthRows.forEach((g) => {
+            map[g.memberId] = g;
+          });
+          return Object.values(map);
+        });
+      }
+      return { out, snapshot };
+    },
+    [members, growth]
+  );
+
+  const undoWosSync = useCallback(async (snapshot) => {
+    const res = await runWosSyncUndo(supabase, snapshot);
+    if (res.removedMemberIds.length > 0) {
+      const rem = new Set(res.removedMemberIds);
+      setMembers((prev) => prev.filter((m) => !rem.has(m.id)));
+      setGrowth((prev) => prev.filter((g) => !rem.has(g.memberId)));
+    }
+    if (Object.keys(res.memberPatches).length > 0) {
+      setMembers((prev) => prev.map((m) => (res.memberPatches[m.id] ? { ...m, ...res.memberPatches[m.id] } : m)));
+    }
+    if (res.restoredGrowth.length > 0 || res.clearedGrowthFor.length > 0) {
+      const cleared = new Set(res.clearedGrowthFor);
+      setGrowth((prev) => {
+        const map = {};
+        prev.forEach((g) => {
+          if (!cleared.has(g.memberId)) map[g.memberId] = g;
+        });
+        res.restoredGrowth.forEach((g) => {
+          map[g.memberId] = g;
+        });
+        return Object.values(map);
+      });
+    }
+  }, []);
+
   const exportExcel = useCallback(async () => {
     try {
       await exportFullExcel({
@@ -1181,6 +1236,14 @@ export default function App() {
                 )}
                 {tab === "growth" && (
                   <>
+                    <button
+                      className="wsc-btn"
+                      style={{ borderColor: "var(--frost-border)", color: "var(--frost)" }}
+                      onClick={() => setShowWosSync(true)}
+                      title="Sync Roster, Troops, Gear & Hive from Whiteout Stats API"
+                    >
+                      <RefreshCw size={13} /> Sync from Game
+                    </button>
                     <button className="wsc-btn" onClick={() => setShowImport(true)} disabled={roster.length === 0}>
                       <Upload size={13} /> Import tracker
                     </button>
@@ -1353,6 +1416,22 @@ export default function App() {
               onDelete={deleteMember}
             />
           )}
+          {showWosSync && (
+            <WosSyncModal
+              config={config}
+              members={members}
+              growth={growth}
+              onApply={applyWosSync}
+              onUndo={undoWosSync}
+              onExportBackup={exportBackup}
+              onOpenSettings={() => {
+                setConfigSection("api");
+                setShowConfig(true);
+              }}
+              onClose={() => setShowWosSync(false)}
+              notify={notify}
+            />
+          )}
           {showImport && (
             <TrackerImportModal
               members={members}
@@ -1415,6 +1494,7 @@ export default function App() {
               onClose={() => setInspectMember(null)}
               onEditRoster={(m) => setMemberModal(m)}
               onEditGrowth={(id) => openGrowthFor(id)}
+              notify={notify}
             />
           )}
 

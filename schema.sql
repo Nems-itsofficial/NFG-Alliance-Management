@@ -13,6 +13,7 @@ create table if not exists settings (
   leaver_retention_days int default 90,
   rank_labels jsonb default '{}'::jsonb,
   discord_webhooks jsonb not null default '[]'::jsonb,
+  wos_api_config jsonb not null default '{}'::jsonb,
   constraint settings_singleton check (id = 1)
 );
 insert into settings (id) values (1) on conflict (id) do nothing;
@@ -121,8 +122,25 @@ create table if not exists bear_profiles (
   updated_date date
 );
 
+-- Lazy-loaded combat power breakdown, Arena heroes, hero gear & chief gear (overwritten in place)
+create table if not exists member_combat_stats (
+  member_id uuid primary key references members(id) on delete cascade,
+  chief_id text default '',
+  map_x int,
+  map_y int,
+  kills bigint,
+  vip int,
+  shield_endtime bigint,
+  burn_endtime bigint,
+  power_stats jsonb not null default '{}'::jsonb,
+  heroes jsonb not null default '[]'::jsonb,
+  chief_gear jsonb not null default '{}'::jsonb,
+  synced_at timestamptz not null default now()
+);
+
 grant select, insert, update, delete on public.bear_maps to authenticated, service_role;
 grant select, insert, update, delete on public.bear_profiles to authenticated, service_role;
+grant select, insert, update, delete on public.member_combat_stats to authenticated, service_role;
 
 -- Heartbeat table pinged by .github/workflows/keep-alive.yml to prevent free-tier pausing
 create table if not exists ping (
@@ -147,6 +165,7 @@ alter table foundry_assignments enable row level security;
 alter table custom_assignments enable row level security;
 alter table bear_maps enable row level security;
 alter table bear_profiles enable row level security;
+alter table member_combat_stats enable row level security;
 alter table ping enable row level security;
 
 create policy "officers full access" on settings for all to authenticated
@@ -177,6 +196,9 @@ create policy "officers full access" on bear_maps for all to authenticated
   using ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false)
   with check ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false);
 create policy "officers full access" on bear_profiles for all to authenticated
+  using ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false)
+  with check ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false);
+create policy "officers full access" on member_combat_stats for all to authenticated
   using ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false)
   with check ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false);
 create policy "public read ping" on ping for select

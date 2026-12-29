@@ -21,6 +21,7 @@ import {
   Pickaxe,
   Plus,
   Redo2,
+  RefreshCw,
   Save,
   Scan,
   Search,
@@ -57,8 +58,10 @@ import {
   normalizeConfig,
   parseBearProfilePaste,
   parseBearScore,
+  planLiveHiveSync,
   tileKey,
 } from "../../lib/bearMap.js";
+import { fetchAllCombatStats } from "../../lib/supabaseApi.js";
 import { clampViewport, computeFitViewport, gridToScreen, renderBearCanvas, screenToGrid } from "../../lib/bearCanvas.js";
 import { exportBearMapPng, renderBearMapPngBlob } from "../../lib/pngExports.js";
 import { exportBearMapExcel } from "../../lib/excelExports.js";
@@ -479,6 +482,7 @@ function BearMapEditor({
   const [includeUnassigned, setIncludeUnassigned] = useState(true);
   const [keepUnlockedSlots, setKeepUnlockedSlots] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [syncingHive, setSyncingHive] = useState(false);
 
   const editorWrapRef = useRef(null);
   const canvasRef = useRef(null);
@@ -1261,6 +1265,44 @@ function BearMapEditor({
     });
   };
 
+  const handleSyncLiveHive = async () => {
+    setSyncingHive(true);
+    try {
+      const statsList = await fetchAllCombatStats();
+      const withCoords = statsList.filter((s) => s.mapX != null && s.mapY != null);
+      if (withCoords.length === 0) {
+        notify("No live hive coordinates synced yet. Run Sync from Game in Player Data first.", "info");
+        return;
+      }
+      const plan = planLiveHiveSync(config, statsList, members);
+      const changed = plan.moved.length + plan.added.length;
+      if (changed === 0) {
+        notify(
+          `Hive already matches live game coords (${plan.unchanged} unchanged${
+            plan.outOfBounds.length ? `, ${plan.outOfBounds.length} outside grid` : ""
+          }).`,
+          "info"
+        );
+        return;
+      }
+      const summary =
+        `Update Bear Map from live game coordinates?\n\n` +
+        `• Moved: ${plan.moved.length}\n` +
+        `• Newly placed: ${plan.added.length}\n` +
+        `• Unchanged: ${plan.unchanged}\n` +
+        `• Outside grid bounds: ${plan.outOfBounds.length}\n` +
+        `• Skipped (blocked tile): ${plan.skippedCollision.length}\n\n` +
+        `You can press Ctrl+Z to undo anytime before saving.`;
+      if (!window.confirm(summary)) return;
+      commitConfig(plan.config);
+      notify(`Updated ${changed} cities from live game coordinates (Ctrl+Z to undo).`, "ok");
+    } catch (err) {
+      notify(`Live hive sync failed: ${err?.message || "unknown error"}`, "error");
+    } finally {
+      setSyncingHive(false);
+    }
+  };
+
   const handleDeleteCurrentMap = () => {
     if (window.confirm(`Delete Bear Map "${mapRecord.name}"? Your Roster and Trap Preferences stay safe.`)) {
       onDelete(mapRecord.id);
@@ -1418,6 +1460,15 @@ function BearMapEditor({
             <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
               <button className="wsc-btn wsc-btn-sm" onClick={onOpenProfiles} title="Set trap preferences & Bear rally scores">
                 <Sliders size={13} /> Trap Prefs &amp; Scores
+              </button>
+              <button
+                type="button"
+                className="wsc-btn wsc-btn-sm"
+                disabled={syncingHive}
+                onClick={handleSyncLiveHive}
+                title="Move cities to their latest synced live game (X, Y) coordinates (Ctrl+Z to undo)"
+              >
+                <RefreshCw size={13} className={syncingHive ? "wsc-spin" : ""} /> {syncingHive ? "Syncing…" : "Sync Live Hive"}
               </button>
               <button className="wsc-btn wsc-btn-sm" onClick={undo} disabled={!history.length} title="Undo (Ctrl+Z)">
                 <Undo2 size={13} />

@@ -78,6 +78,113 @@ export function formatGameXY(x, y, rawConfig) {
   return `X:${pt.x} Y:${pt.y}`;
 }
 
+/**
+ * Inverse of tileToGameXY: converts calibrated in-game (X, Y) coordinates back to grid tile (gx, gy).
+ */
+export function gameXYToTile(gx, gy, rawConfig) {
+  const cfg = normalizeConfig(rawConfig);
+  return { x: Math.round(gx) - cfg.originX, y: cfg.originY - Math.round(gy) };
+}
+
+/**
+ * Plans a non-destructive live hive coordinate refresh from synced member_combat_stats.
+ * Places cities strictly inside [0..width-2, 0..height-2] without overlapping fixed structures.
+ */
+export function planLiveHiveSync(rawConfig, combatStatsList, members) {
+  const cfg = normalizeConfig(rawConfig);
+  const memberById = Object.fromEntries((members || []).filter((m) => m.status !== "left").map((m) => [m.id, m]));
+  const statsByMember = {};
+  (combatStatsList || []).forEach((s) => {
+    if (s?.memberId && s.mapX != null && s.mapY != null) statsByMember[s.memberId] = s;
+  });
+
+  const existingCities = cfg.cities.map((c) => ({ ...c }));
+  const cityByMember = {};
+  existingCities.forEach((c) => {
+    if (c.memberId) cityByMember[c.memberId] = c;
+  });
+
+  const moved = [];
+  const added = [];
+  let unchanged = 0;
+  const outOfBounds = [];
+  const skippedCollision = [];
+
+  // Fixed-world occupancy map (traps, hqs, mines, banners, terrain, borders)
+  const fixedOcc = buildOccupancyMap({ ...cfg, cities: [] });
+  const occupiedCities = new Set();
+  const markCity = (x, y) => {
+    occupiedCities.add(tileKey(x, y));
+    occupiedCities.add(tileKey(x + 1, y));
+    occupiedCities.add(tileKey(x, y + 1));
+    occupiedCities.add(tileKey(x + 1, y + 1));
+  };
+  const canFit = (x, y) => {
+    if (x < 0 || y < 0 || x + 2 > cfg.width || y + 2 > cfg.height) return false;
+    for (let dy = 0; dy < 2; dy++) {
+      for (let dx = 0; dx < 2; dx++) {
+        const k = tileKey(x + dx, y + dy);
+        if (fixedOcc.has(k) || occupiedCities.has(k)) return false;
+      }
+    }
+    return true;
+  };
+
+  const candidates = Object.entries(statsByMember)
+    .filter(([mId]) => Boolean(memberById[mId]))
+    .map(([mId, s]) => ({
+      memberId: mId,
+      name: memberById[mId].name,
+      tile: gameXYToTile(s.mapX, s.mapY, cfg),
+      gameX: s.mapX,
+      gameY: s.mapY,
+    }));
+
+  const nextCities = [];
+  const handledMembers = new Set();
+
+  for (const cand of candidates) {
+    const { x, y } = cand.tile;
+    const prev = cityByMember[cand.memberId];
+    if (x < 0 || y < 0 || x + 2 > cfg.width || y + 2 > cfg.height) {
+      outOfBounds.push(cand);
+      continue;
+    }
+    if (!canFit(x, y)) {
+      skippedCollision.push(cand);
+      continue;
+    }
+    handledMembers.add(cand.memberId);
+    markCity(x, y);
+    if (prev) {
+      if (prev.x === x && prev.y === y) unchanged += 1;
+      else moved.push({ ...cand, fromX: prev.x, fromY: prev.y });
+      nextCities.push({ ...prev, x, y });
+    } else {
+      added.push(cand);
+      nextCities.push({ id: uid(), x, y, memberId: cand.memberId, locked: false, zone: "" });
+    }
+  }
+
+  // Keep existing cities whose members weren't moved/updated (unless their slot was taken)
+  for (const prev of existingCities) {
+    if (prev.memberId && handledMembers.has(prev.memberId)) continue;
+    if (canFit(prev.x, prev.y)) {
+      markCity(prev.x, prev.y);
+      nextCities.push(prev);
+    }
+  }
+
+  return {
+    config: { ...cfg, cities: nextCities },
+    moved,
+    added,
+    unchanged,
+    outOfBounds,
+    skippedCollision,
+  };
+}
+
 export const LOCK_MODES = [
   { id: "cities_only", label: "Cities Only", hint: "Locks HQ, traps, banners, mines, lakes & borders — only cities can move" },
   { id: "fixed", label: "Fixed World", hint: "Locks mines, lakes & borders; HQ, traps, banners & cities can move" },

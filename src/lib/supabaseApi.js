@@ -212,8 +212,20 @@ export async function fetchAllData() {
         leaverRetentionDays: settingsRes.data.leaver_retention_days ?? 90,
         rankLabels: settingsRes.data.rank_labels || {},
         discordWebhooks: Array.isArray(settingsRes.data.discord_webhooks) ? settingsRes.data.discord_webhooks : [],
+        wosApiConfig:
+          settingsRes.data.wos_api_config && typeof settingsRes.data.wos_api_config === "object"
+            ? settingsRes.data.wos_api_config
+            : {},
       }
-    : { allianceName: "", leaderName: "", inactivityDays: 10, leaverRetentionDays: 90, rankLabels: {}, discordWebhooks: [] };
+    : {
+        allianceName: "",
+        leaderName: "",
+        inactivityDays: 10,
+        leaverRetentionDays: 90,
+        rankLabels: {},
+        discordWebhooks: [],
+        wosApiConfig: {},
+      };
 
   return {
     config,
@@ -336,6 +348,239 @@ export async function runTrackerUndo(sb, snapshot) {
     const { error } = await sb.from("members").update(patch).eq("id", b.id);
     if (error) throw new Error(`Couldn't undo: ${error.message}`);
     res.memberPatches[b.id] = patch;
+  }
+  return res;
+}
+
+export const rowToCombatStats = (r) => ({
+  memberId: r.member_id,
+  chiefId: r.chief_id || "",
+  mapX: r.map_x ?? null,
+  mapY: r.map_y ?? null,
+  kills: r.kills ?? null,
+  vip: r.vip ?? null,
+  shieldEndtime: r.shield_endtime ?? null,
+  burnEndtime: r.burn_endtime ?? null,
+  powerStats: r.power_stats && typeof r.power_stats === "object" ? r.power_stats : {},
+  heroes: Array.isArray(r.heroes) ? r.heroes : [],
+  chiefGear: r.chief_gear && typeof r.chief_gear === "object" ? r.chief_gear : {},
+  syncedAt: r.synced_at || "",
+});
+
+export const combatStatsToRow = (c) => ({
+  member_id: c.memberId,
+  chief_id: c.chiefId || "",
+  map_x: c.mapX ?? null,
+  map_y: c.mapY ?? null,
+  kills: c.kills ?? null,
+  vip: c.vip ?? null,
+  shield_endtime: c.shieldEndtime ?? null,
+  burn_endtime: c.burnEndtime ?? null,
+  power_stats: c.powerStats && typeof c.powerStats === "object" ? c.powerStats : {},
+  heroes: Array.isArray(c.heroes) ? c.heroes : [],
+  chief_gear: c.chiefGear && typeof c.chiefGear === "object" ? c.chiefGear : {},
+  synced_at: new Date().toISOString(),
+});
+
+export async function fetchMemberCombatStats(memberId) {
+  if (!memberId) return null;
+  const { data, error } = await supabase
+    .from("member_combat_stats")
+    .select("*")
+    .eq("member_id", memberId)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return data ? rowToCombatStats(data) : null;
+}
+
+export async function fetchAllCombatStats() {
+  const { data, error } = await supabase.from("member_combat_stats").select("*");
+  if (error) throw new Error(error.message);
+  return (data || []).map(rowToCombatStats);
+}
+
+export async function upsertCombatStatsBatch(rows) {
+  if (!Array.isArray(rows) || rows.length === 0) return [];
+  const saved = [];
+  for (let i = 0; i < rows.length; i += 40) {
+    const chunk = rows.slice(i, i + 40).map(combatStatsToRow);
+    const { data, error } = await supabase
+      .from("member_combat_stats")
+      .upsert(chunk, { onConflict: "member_id" })
+      .select();
+    if (error) throw new Error(`Couldn't save combat stats: ${error.message}`);
+    (data || []).forEach((r) => saved.push(rowToCombatStats(r)));
+  }
+  return saved;
+}
+
+/**
+ * Applies a reviewed Whiteout Stats alliance sync (members + growth + lazy combat stats)
+ * and returns a full snapshot for 1-click undo.
+ */
+export async function runWosSyncApply(sb, plan, { members, growth }) {
+  const memberById = Object.fromEntries((members || []).map((m) => [m.id, m]));
+  const growthById = Object.fromEntries((growth || []).map((g) => [g.memberId, g]));
+  const snapshot = { newMemberIds: [], growthBefore: [], memberBefore: [], combatBefore: [] };
+  const out = { newMembers: [], growthRows: [], memberPatches: {} };
+
+  const targetIds = new Set();
+  (plan.growthUpdates || []).forEach((g) => {
+    if (g.memberId) targetIds.add(g.memberId);
+  });
+  (plan.combatUpdates || []).forEach((c) => {
+    if (c.memberId) targetIds.add(c.memberId);
+  });
+
+  if (targetIds.size > 0) {
+    const { data: prevCombat } = await sb
+      .from("member_combat_stats")
+      .select("*")
+      .in("member_id", [...targetIds]);
+    const prevByMember = Object.fromEntries((prevCombat || []).map((r) => [r.member_id, r]));
+    for (const id of targetIds) {
+      snapshot.combatBefore.push({ memberId: id, before: prevByMember[id] ? rowToCombatStats(prevByMember[id]) : null });
+    }
+  }
+
+  // Insert brand-new members first
+  const newGrowthPayloads = [];
+  const newCombatPayloads = [];
+  for (const nm of plan.newMembers || []) {
+    const { data, error } = await sb
+      .from("members")
+      .insert(memberToRow(nm.member))
+      .select()
+      .single();
+    if (error || !data) throw new Error(`Couldn't add ${nm.member.name}: ${error?.message || "unknown error"}`);
+    const created = rowToMember(data);
+    out.newMembers.push(created);
+    snapshot.newMemberIds.push(created.id);
+    if (nm.growth) newGrowthPayloads.push({ ...nm.growth, memberId: created.id });
+    if (nm.combat) newCombatPayloads.push({ ...nm.combat, memberId: created.id });
+  }
+
+  // Update existing members (game_id, name + aliases, rank, returning status, optional mark-left)
+  for (const u of plan.memberUpdates || []) {
+    const { id, ...patch } = u;
+    const m = memberById[id];
+    if (!m) continue;
+    snapshot.memberBefore.push({
+      id,
+      name: m.name,
+      game_id: m.gameId || "",
+      rank: m.rank,
+      status: m.status,
+      left_date: m.leftDate || null,
+      aliases: m.aliases || [],
+    });
+    const { error } = await sb.from("members").update(patch).eq("id", id);
+    if (error) throw new Error(`Couldn't update ${m.name}: ${error.message}`);
+    out.memberPatches[id] = {
+      ...(patch.name !== undefined ? { name: patch.name } : {}),
+      ...(patch.game_id !== undefined ? { gameId: patch.game_id } : {}),
+      ...(patch.rank !== undefined ? { rank: patch.rank } : {}),
+      ...(patch.status !== undefined ? { status: patch.status } : {}),
+      ...(patch.left_date !== undefined ? { leftDate: patch.left_date || "" } : {}),
+      ...(patch.aliases !== undefined ? { aliases: patch.aliases } : {}),
+    };
+  }
+
+  // Upsert growth rows in batches
+  const growthMerged = [...newGrowthPayloads];
+  for (const g of plan.growthUpdates || []) {
+    snapshot.growthBefore.push({ memberId: g.memberId, before: growthById[g.memberId] || null });
+    growthMerged.push(g);
+  }
+  for (let i = 0; i < growthMerged.length; i += 40) {
+    const { data, error } = await sb
+      .from("growth")
+      .upsert(growthMerged.slice(i, i + 40).map(growthPayload), { onConflict: "member_id" })
+      .select();
+    if (error) throw new Error(`Couldn't save player data: ${error.message}`);
+    (data || []).forEach((r) => out.growthRows.push(rowToGrowth(r)));
+  }
+
+  // Upsert combat stats (merge preserving existing powerStats when only alliance_full ran)
+  const prevCombatMap = Object.fromEntries(snapshot.combatBefore.map((x) => [x.memberId, x.before]));
+  const combatMerged = [...newCombatPayloads];
+  for (const c of plan.combatUpdates || []) {
+    const prev = prevCombatMap[c.memberId];
+    combatMerged.push({
+      memberId: c.memberId,
+      chiefId: c.chiefId || prev?.chiefId || "",
+      mapX: c.mapX ?? prev?.mapX ?? null,
+      mapY: c.mapY ?? prev?.mapY ?? null,
+      kills: c.kills ?? prev?.kills ?? null,
+      vip: c.vip ?? prev?.vip ?? null,
+      shieldEndtime: c.shieldEndtime ?? prev?.shieldEndtime ?? null,
+      burnEndtime: c.burnEndtime ?? prev?.burnEndtime ?? null,
+      powerStats: c.powerStats && Object.keys(c.powerStats).length > 0 ? c.powerStats : prev?.powerStats || {},
+      heroes: Array.isArray(c.heroes) && c.heroes.length > 0 ? c.heroes : prev?.heroes || [],
+      chiefGear:
+        c.chiefGear && Object.keys(c.chiefGear).length > 0 && !c.chiefGear.hidden
+          ? c.chiefGear
+          : prev?.chiefGear && Object.keys(prev.chiefGear).length > 0
+            ? prev.chiefGear
+            : c.chiefGear || {},
+    });
+  }
+  await upsertCombatStatsBatch(combatMerged);
+
+  return { out, snapshot };
+}
+
+export async function runWosSyncUndo(sb, snapshot) {
+  const res = { removedMemberIds: [], restoredGrowth: [], clearedGrowthFor: [], memberPatches: {} };
+  for (const id of snapshot.newMemberIds || []) {
+    const { error } = await sb.from("members").delete().eq("id", id);
+    if (error) throw new Error(`Couldn't undo new member: ${error.message}`);
+    res.removedMemberIds.push(id);
+  }
+  const fresh = new Set(snapshot.newMemberIds || []);
+  for (const { memberId, before } of snapshot.growthBefore || []) {
+    if (fresh.has(memberId)) continue;
+    if (before) {
+      const { data, error } = await sb
+        .from("growth")
+        .upsert(growthPayload(before), { onConflict: "member_id" })
+        .select()
+        .single();
+      if (error) throw new Error(`Couldn't undo growth row: ${error.message}`);
+      res.restoredGrowth.push(data ? rowToGrowth(data) : before);
+    } else {
+      const { error } = await sb.from("growth").delete().eq("member_id", memberId);
+      if (error) throw new Error(`Couldn't undo growth row: ${error.message}`);
+      res.clearedGrowthFor.push(memberId);
+    }
+  }
+  for (const b of snapshot.memberBefore || []) {
+    const patch = {
+      name: b.name,
+      game_id: b.game_id,
+      rank: b.rank,
+      status: b.status,
+      left_date: b.left_date,
+      aliases: b.aliases,
+    };
+    const { error } = await sb.from("members").update(patch).eq("id", b.id);
+    if (error) throw new Error(`Couldn't undo member update: ${error.message}`);
+    res.memberPatches[b.id] = {
+      name: b.name,
+      gameId: b.game_id || "",
+      rank: b.rank,
+      status: b.status,
+      leftDate: b.left_date || "",
+      aliases: b.aliases,
+    };
+  }
+  for (const { memberId, before } of snapshot.combatBefore || []) {
+    if (fresh.has(memberId)) continue;
+    if (before) {
+      await sb.from("member_combat_stats").upsert(combatStatsToRow(before), { onConflict: "member_id" });
+    } else {
+      await sb.from("member_combat_stats").delete().eq("member_id", memberId);
+    }
   }
   return res;
 }

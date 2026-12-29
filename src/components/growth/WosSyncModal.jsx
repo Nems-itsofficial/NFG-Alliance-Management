@@ -1,0 +1,735 @@
+import { useEffect, useMemo, useState } from "react";
+import { AlertTriangle, CheckCircle2, Download, KeyRound, RefreshCw, RotateCcw, Save, Settings, Shield, Zap } from "lucide-react";
+import { fmtNum, fmtPower, todayStr } from "../../lib/formatters.js";
+import {
+  decodeWosTroops,
+  formatAgeLabel,
+  invokeWosSync,
+  matchWosAllianceMembers,
+  normalizeWosMember,
+} from "../../lib/wosSync.js";
+import { fetchAllCombatStats, upsertCombatStatsBatch } from "../../lib/supabaseApi.js";
+import { Modal } from "../common/UI.jsx";
+
+export function WosSyncModal({
+  config,
+  members,
+  growth,
+  onApply,
+  onUndo,
+  onExportBackup,
+  onOpenSettings,
+  onClose,
+  notify,
+}) {
+  const apiCfg = config?.wosApiConfig || {};
+  const hasKey = Boolean(apiCfg.apiKey && String(apiCfg.apiKey).trim().startsWith("wos_"));
+  const stateId = String(apiCfg.stateId || "713").trim();
+  const allianceTag = String(apiCfg.allianceTag || "NFG").trim();
+
+  const [usage, setUsage] = useState(null);
+  const [usageLoading, setUsageLoading] = useState(false);
+  const [busyMode, setBusyMode] = useState(""); // "" | "full" | "stats" | "apply" | "undo"
+  const [errorMsg, setErrorMsg] = useState("");
+  const [statusMsg, setStatusMsg] = useState("");
+  const [cooldownSec, setCooldownSec] = useState(0);
+
+  const [syncMeta, setSyncMeta] = useState(null);
+  const [rows, setRows] = useState(null);
+  const [missingActive, setMissingActive] = useState([]);
+  const [partialGuard, setPartialGuard] = useState(false);
+  const [markMissingLeft, setMarkMissingLeft] = useState(false);
+  const [renameNames, setRenameNames] = useState(true);
+  const [lastResult, setLastResult] = useState(null); // { summary, snapshot }
+
+  const refreshUsage = async () => {
+    if (!hasKey) return;
+    setUsageLoading(true);
+    try {
+      const data = await invokeWosSync({ action: "usage" });
+      setUsage(data);
+    } catch {
+      // keep silent here; sync buttons show explicit error banner
+    } finally {
+      setUsageLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    refreshUsage();
+  }, [hasKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (cooldownSec <= 0) return;
+    const id = setInterval(() => setCooldownSec((s) => Math.max(0, s - 1)), 1000);
+    return () => clearInterval(id);
+  }, [cooldownSec]);
+
+  const updateRow = (idx, patch) => {
+    setRows((prev) => prev.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
+  };
+
+  const applyRateLimit = (rl) => {
+    if (!rl) return;
+    if (rl.limitDay !== null) {
+      setUsage((prev) => ({
+        ...(prev || {}),
+        daily: {
+          limit: rl.limitDay,
+          remaining: rl.remainingDay ?? prev?.daily?.remaining ?? 0,
+          used: rl.limitDay - (rl.remainingDay ?? 0),
+        },
+        minute: {
+          limit: rl.limitMinute ?? 60,
+          remaining: rl.remainingMinute ?? 0,
+          used: (rl.limitMinute ?? 60) - (rl.remainingMinute ?? 0),
+        },
+      }));
+    }
+    if (rl.resetMinute && rl.remainingMinute === 0) {
+      const wait = Math.max(5, Math.min(75, Math.ceil(rl.resetMinute - Date.now() / 1000) + 2));
+      setCooldownSec(wait);
+    }
+  };
+
+  const handleFetchFull = async () => {
+    setErrorMsg("");
+    setStatusMsg("");
+    setLastResult(null);
+    setBusyMode("full");
+    try {
+      const res = await invokeWosSync({ action: "alliance_full", stateId, allianceTag });
+      applyRateLimit(res._rateLimit);
+      const rawMembers = Array.isArray(res.members) ? res.members : [];
+      if (rawMembers.length === 0) {
+        setErrorMsg(`Whiteout Stats returned 0 members for State ${stateId} [${allianceTag}]. Nothing was changed.`);
+        setPartialGuard(true);
+        return;
+      }
+      const normalized = rawMembers.map(normalizeWosMember).filter(Boolean);
+      const matched = matchWosAllianceMembers(normalized, members, growth);
+      setRows(matched.rows);
+      setMissingActive(matched.missingActive);
+      setPartialGuard(matched.partialGuardTriggered);
+      setMarkMissingLeft(false);
+      setSyncMeta({
+        allianceName: res.alliance?.name || allianceTag,
+        memberCount: rawMembers.length,
+        fresh: Boolean(res.fresh),
+        cachedAt: res.cached_at || null,
+        refresh: res.refresh || "",
+        membersFresh: res.members_fresh ?? null,
+        membersPending: res.members_pending ?? 0,
+      });
+    } catch (err) {
+      setErrorMsg(err?.message || "Sync failed — nothing was written to your database.");
+    } finally {
+      setBusyMode("");
+    }
+  };
+
+  const handleFetchStats = async () => {
+    setErrorMsg("");
+    setStatusMsg("");
+    setBusyMode("stats");
+    try {
+      const res = await invokeWosSync({ action: "alliance_stats", stateId, allianceTag });
+      applyRateLimit(res._rateLimit);
+      const list = Array.isArray(res.members) ? res.members : [];
+      if (list.length === 0) {
+        setErrorMsg(`Whiteout Stats returned 0 power breakdown entries for State ${stateId} [${allianceTag}].`);
+        return;
+      }
+      const activeMembers = (members || []).filter((m) => m.status !== "left");
+      const existingCombat = await fetchAllCombatStats().catch(() => []);
+      const prevByMember = Object.fromEntries(existingCombat.map((c) => [c.memberId, c]));
+
+      const matchedNorm = list.map((item) => ({
+        chiefId: item?.chief_id ? String(item.chief_id) : "",
+        name: String(item?.nick_name || item?.name || "").trim(),
+        stats: item?.stats && typeof item.stats === "object" ? item.stats : {},
+      }));
+      const matchRes = matchWosAllianceMembers(matchedNorm, activeMembers, []);
+      const upserts = [];
+      for (const r of matchRes.rows) {
+        if (!r.choice || r.choice === "__new" || r.matchKind === "check") continue;
+        const prev = prevByMember[r.choice] || {};
+        upserts.push({
+          memberId: r.choice,
+          chiefId: r.api.chiefId || prev.chiefId || "",
+          mapX: prev.mapX ?? null,
+          mapY: prev.mapY ?? null,
+          kills: prev.kills ?? null,
+          vip: prev.vip ?? null,
+          shieldEndtime: prev.shieldEndtime ?? null,
+          burnEndtime: prev.burnEndtime ?? null,
+          powerStats: Object.keys(r.api.stats || {}).length > 0 ? r.api.stats : prev.powerStats || {},
+          heroes: prev.heroes || [],
+          chiefGear: prev.chiefGear || {},
+        });
+      }
+      await upsertCombatStatsBatch(upserts);
+      setStatusMsg(
+        `Saved combat power breakdowns (Hero Gear, Chief Gear, Charms, Research, Pet, Expert) for ${upserts.length} members!`
+      );
+      notify?.(`Updated combat power stats for ${upserts.length} members.`, "ok");
+    } catch (err) {
+      setErrorMsg(err?.message || "Failed to fetch combat power breakdown.");
+    } finally {
+      setBusyMode("");
+    }
+  };
+
+  const planSummary = useMemo(() => {
+    if (!rows) return null;
+    const selected = rows.filter((r) => r.checked && r.choice);
+    const seen = new Set();
+    let updates = 0;
+    let newCount = 0;
+    let renames = 0;
+    let rankChanges = 0;
+    let conflicts = 0;
+
+    for (const r of selected) {
+      if (r.choice === "__new") {
+        newCount += 1;
+        continue;
+      }
+      if (seen.has(r.choice)) {
+        conflicts += 1;
+        continue;
+      }
+      seen.add(r.choice);
+      updates += 1;
+      const m = r.prevMember;
+      if (m) {
+        if (renameNames && !r.keepName && r.api.name && r.api.name !== m.name) renames += 1;
+        if (r.api.rank && r.api.rank !== m.rank) rankChanges += 1;
+      }
+    }
+    return {
+      total: updates + newCount,
+      updates,
+      newCount,
+      renames,
+      rankChanges,
+      conflicts,
+      markLeft: markMissingLeft && !partialGuard ? missingActive.length : 0,
+    };
+  }, [rows, renameNames, markMissingLeft, partialGuard, missingActive]);
+
+  const handleApply = async () => {
+    if (!rows || !planSummary || (planSummary.total === 0 && planSummary.markLeft === 0)) return;
+    setErrorMsg("");
+    setBusyMode("apply");
+    try {
+      const today = todayStr();
+      const selected = rows.filter((r) => r.checked && r.choice);
+      const seen = new Set();
+      const memberUpdates = [];
+      const growthUpdates = [];
+      const combatUpdates = [];
+      const newMembers = [];
+
+      for (const r of selected) {
+        const api = r.api;
+        if (r.choice === "__new") {
+          const classes = decodeWosTroops(api.troops, {});
+          newMembers.push({
+            member: {
+              name: api.name || `Chief ${api.chiefId}`,
+              gameId: api.chiefId || "",
+              rank: api.rank || "R1",
+              status: "active",
+              customRole: "",
+              joinDate: today,
+              leftDate: "",
+              notes: "",
+              aliases: [],
+            },
+            growth: {
+              power: api.power ?? "",
+              previousPower: "",
+              furnaceLevel: api.furnaceLevel || "",
+              classes,
+              labyrinthScore: api.labyrinthScore ?? "",
+              labyrinthPos: api.labyrinthPos ?? "",
+              updatedDate: today,
+            },
+            combat: {
+              chiefId: api.chiefId || "",
+              mapX: api.mapX,
+              mapY: api.mapY,
+              kills: api.kills,
+              vip: api.vip,
+              shieldEndtime: api.shieldEndtime,
+              burnEndtime: api.burnEndtime,
+              powerStats: {},
+              heroes: api.heroes || [],
+              chiefGear: api.chiefGear || {},
+            },
+          });
+          continue;
+        }
+
+        if (seen.has(r.choice)) continue;
+        seen.add(r.choice);
+        const m = r.prevMember;
+        const g = r.prevGrowth;
+
+        if (m) {
+          const patch = {};
+          if (api.chiefId && api.chiefId !== (m.gameId || "")) patch.game_id = api.chiefId;
+          if (api.rank && api.rank !== m.rank) patch.rank = api.rank;
+          if (m.status === "left") {
+            patch.status = "active";
+            patch.left_date = null;
+          }
+          if (renameNames && !r.keepName && api.name && api.name !== m.name) {
+            const nextAliases = Array.from(new Set([...(m.aliases || []), m.name]));
+            patch.name = api.name;
+            patch.aliases = nextAliases;
+          }
+          if (Object.keys(patch).length > 0) {
+            memberUpdates.push({ id: m.id, ...patch });
+          }
+        }
+
+        const mergedClasses = decodeWosTroops(api.troops, g?.classes || {});
+        const nextPower = api.power ?? g?.power ?? "";
+        const prevPower =
+          g?.power !== "" && g?.power != null && api.power != null && Number(g.power) !== Number(api.power)
+            ? g.power
+            : g?.previousPower ?? "";
+        growthUpdates.push({
+          memberId: r.choice,
+          power: nextPower,
+          previousPower: prevPower,
+          furnaceLevel: api.furnaceLevel || g?.furnaceLevel || "",
+          classes: mergedClasses,
+          labyrinthScore: api.labyrinthScore ?? g?.labyrinthScore ?? "",
+          labyrinthPos: api.labyrinthPos ?? g?.labyrinthPos ?? "",
+          updatedDate: today,
+        });
+
+        combatUpdates.push({
+          memberId: r.choice,
+          chiefId: api.chiefId || m?.gameId || "",
+          mapX: api.mapX,
+          mapY: api.mapY,
+          kills: api.kills,
+          vip: api.vip,
+          shieldEndtime: api.shieldEndtime,
+          burnEndtime: api.burnEndtime,
+          heroes: api.heroes || [],
+          chiefGear: api.chiefGear || {},
+        });
+      }
+
+      if (markMissingLeft && !partialGuard) {
+        for (const miss of missingActive) {
+          memberUpdates.push({ id: miss.id, status: "left", left_date: today });
+        }
+      }
+
+      const { snapshot } = await onApply({ newMembers, memberUpdates, growthUpdates, combatUpdates });
+      setLastResult({
+        summary: `Updated ${planSummary.updates} member${planSummary.updates !== 1 ? "s" : ""}${
+          planSummary.newCount ? `, added ${planSummary.newCount} new` : ""
+        }${planSummary.markLeft ? `, marked ${planSummary.markLeft} as left` : ""}.`,
+        snapshot,
+      });
+      setRows(null);
+      notify?.("Alliance synced from live game data!", "ok");
+    } catch (err) {
+      setErrorMsg(err?.message || "Failed applying updates — check your connection and try again.");
+    } finally {
+      setBusyMode("");
+    }
+  };
+
+  const handleUndo = async () => {
+    if (!lastResult?.snapshot) return;
+    setBusyMode("undo");
+    setErrorMsg("");
+    try {
+      await onUndo(lastResult.snapshot);
+      setLastResult(null);
+      setStatusMsg("Last game sync undone cleanly.");
+      notify?.("Undid last game sync.", "ok");
+    } catch (err) {
+      setErrorMsg(err?.message || "Undo failed.");
+    } finally {
+      setBusyMode("");
+    }
+  };
+
+  return (
+    <Modal title="Sync Alliance from Game (Whiteout Stats)" onClose={onClose} wide>
+      {!hasKey ? (
+        <div style={{ padding: "8px 0" }}>
+          <div
+            style={{
+              background: "var(--surface-sub)",
+              border: "1px solid var(--border-soft)",
+              borderRadius: 10,
+              padding: "14px 16px",
+              fontSize: 13,
+              color: "var(--steel)",
+              lineHeight: 1.5,
+              marginBottom: 14,
+            }}
+          >
+            No <strong style={{ color: "var(--white)" }}>Whiteout Stats API key</strong> is saved yet. Add your key in{" "}
+            <strong style={{ color: "var(--white)" }}>Settings → Game API</strong> to enable 1-click roster, troop,
+            gear, and live hive syncing.
+          </div>
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+            <button type="button" className="wsc-btn" onClick={onClose}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="wsc-btn wsc-btn-primary"
+              onClick={() => {
+                onClose();
+                onOpenSettings?.();
+              }}
+            >
+              <Settings size={13} /> Open Game API Settings
+            </button>
+          </div>
+        </div>
+      ) : !rows ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          {/* Target & Quota bar */}
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: 10,
+              background: "var(--surface-sub)",
+              border: "1px solid var(--border-soft)",
+              borderRadius: 10,
+              padding: "10px 14px",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+              <KeyRound size={14} style={{ color: "var(--frost)" }} />
+              <span>
+                Target: <strong style={{ fontFamily: "var(--font-mono)" }}>State {stateId} · [{allianceTag}]</strong>
+              </span>
+            </div>
+            <div style={{ fontSize: 12, color: "var(--steel-dim)", fontFamily: "var(--font-mono)" }}>
+              {usageLoading
+                ? "Checking quota…"
+                : usage?.daily
+                  ? `${fmtNum(usage.daily.remaining)} / ${fmtNum(usage.daily.limit)} daily left · ${usage.minute?.remaining ?? "—"}/${usage.minute?.limit ?? 60} min`
+                  : "Quota ready"}
+            </div>
+          </div>
+
+          {lastResult && (
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: 8,
+                background: "rgba(85, 201, 142, 0.12)",
+                border: "1px solid rgba(85, 201, 142, 0.4)",
+                borderRadius: 10,
+                padding: "10px 14px",
+                fontSize: 13,
+              }}
+            >
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 7, color: "var(--success)" }}>
+                <CheckCircle2 size={15} /> {lastResult.summary}
+              </span>
+              <button
+                type="button"
+                className="wsc-btn wsc-btn-sm"
+                disabled={busyMode === "undo"}
+                onClick={handleUndo}
+              >
+                <RotateCcw size={12} /> {busyMode === "undo" ? "Undoing…" : "Undo last sync"}
+              </button>
+            </div>
+          )}
+
+          {errorMsg && (
+            <div
+              style={{
+                background: "rgba(236, 104, 91, 0.12)",
+                border: "1px solid rgba(236, 104, 91, 0.45)",
+                borderRadius: 10,
+                padding: "10px 14px",
+                fontSize: 12.5,
+                color: "var(--danger)",
+                display: "flex",
+                gap: 8,
+                alignItems: "flex-start",
+              }}
+            >
+              <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+              <span>{errorMsg}</span>
+            </div>
+          )}
+
+          {statusMsg && (
+            <div
+              style={{
+                background: "var(--accent-soft)",
+                border: "1px solid var(--frost-border)",
+                borderRadius: 10,
+                padding: "10px 14px",
+                fontSize: 12.5,
+                color: "var(--frost)",
+              }}
+            >
+              {statusMsg}
+            </div>
+          )}
+
+          {/* Two cleanly paced 1-click actions */}
+          <div className="wsc-class-block" style={{ margin: 0 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+              <div style={{ flex: 1, minWidth: 220 }}>
+                <div className="wsc-class-title" style={{ marginBottom: 4 }}>
+                  1. Sync Roster, Troops, Gear &amp; Hive (~100 req)
+                </div>
+                <div style={{ fontSize: 12, color: "var(--steel-dim)", lineHeight: 1.45 }}>
+                  Updates Game IDs, names (keeps old names as aliases), R1–R5 ranks, Power, Furnace, Labyrinth, T1–T12 / FC1–FC10 troops (keeps manual T12 skills), Arena heroes, Chief Gear, and live map coordinates. Shows a review diff before saving.
+                </div>
+              </div>
+              <button
+                type="button"
+                className="wsc-btn wsc-btn-primary"
+                disabled={Boolean(busyMode) || cooldownSec > 0}
+                onClick={handleFetchFull}
+              >
+                <RefreshCw size={13} className={busyMode === "full" ? "wsc-spin" : ""} />{" "}
+                {busyMode === "full" ? "Fetching…" : cooldownSec > 0 ? `Wait ${cooldownSec}s` : "Fetch & Review"}
+              </button>
+            </div>
+          </div>
+
+          <div className="wsc-class-block" style={{ margin: 0 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+              <div style={{ flex: 1, minWidth: 220 }}>
+                <div className="wsc-class-title" style={{ marginBottom: 4, display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  <Zap size={12} style={{ color: "var(--amber)" }} />
+                  2. Sync Combat Power Breakdown (~100 req)
+                </div>
+                <div style={{ fontSize: 12, color: "var(--steel-dim)", lineHeight: 1.45 }}>
+                  Updates Hero Gear, Chief Gear, Charms, Research, Pet, and Expert power totals (plus state ranks) inside every Member Profile Drawer. Run 1 minute after Step 1 so both stay inside the free burst limit.
+                </div>
+              </div>
+              <button
+                type="button"
+                className="wsc-btn"
+                disabled={Boolean(busyMode) || cooldownSec > 0}
+                onClick={handleFetchStats}
+              >
+                <Shield size={13} />{" "}
+                {busyMode === "stats" ? "Updating…" : cooldownSec > 0 ? `Wait ${cooldownSec}s` : "Update Gear/Charm Power"}
+              </button>
+            </div>
+          </div>
+
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginTop: 4 }}>
+            <button
+              type="button"
+              className="wsc-btn wsc-btn-sm"
+              onClick={() => {
+                onClose();
+                onOpenSettings?.();
+              }}
+            >
+              <Settings size={12} /> Game API Settings
+            </button>
+            <button type="button" className="wsc-btn" onClick={onClose}>
+              Close
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          {partialGuard && (
+            <div
+              style={{
+                background: "rgba(236, 104, 91, 0.14)",
+                border: "1px solid rgba(236, 104, 91, 0.5)",
+                borderRadius: 9,
+                padding: "10px 12px",
+                fontSize: 12.5,
+                color: "var(--danger)",
+                display: "flex",
+                gap: 8,
+                alignItems: "center",
+              }}
+            >
+              <AlertTriangle size={15} />
+              <span>
+                Failsafe active: API returned fewer than 50% of your active roster. Marking missing members as left is blocked to prevent data loss.
+              </span>
+            </div>
+          )}
+
+          {syncMeta && (!syncMeta.fresh || syncMeta.membersPending > 0) && (
+            <div
+              style={{
+                background: "rgba(242, 201, 76, 0.11)",
+                border: "1px solid rgba(242, 201, 76, 0.4)",
+                borderRadius: 9,
+                padding: "8px 12px",
+                fontSize: 12,
+                color: "var(--amber)",
+              }}
+            >
+              Snapshot cached {formatAgeLabel(syncMeta.cachedAt)}
+              {syncMeta.membersPending > 0 ? ` · ${syncMeta.membersPending} profiles still refreshing in background` : ""}.
+              You can apply this now or re-sync later for fresher troop/gear updates.
+            </div>
+          )}
+
+          {errorMsg && (
+            <div style={{ color: "var(--danger)", fontSize: 12.5 }}>{errorMsg}</div>
+          )}
+
+          <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "center", fontSize: 12.5 }}>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+              <input type="checkbox" checked={renameNames} onChange={(e) => setRenameNames(e.target.checked)} />
+              Apply name changes (saves old name as alias)
+            </label>
+            {missingActive.length > 0 && (
+              <label
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                  cursor: partialGuard ? "not-allowed" : "pointer",
+                  opacity: partialGuard ? 0.5 : 1,
+                }}
+              >
+                <input
+                  type="checkbox"
+                  disabled={partialGuard}
+                  checked={markMissingLeft && !partialGuard}
+                  onChange={(e) => setMarkMissingLeft(e.target.checked)}
+                />
+                Mark {missingActive.length} missing member{missingActive.length !== 1 ? "s" : ""} as left
+              </label>
+            )}
+          </div>
+
+          <div className="wsc-table-wrap wsc-scroll" style={{ maxHeight: 360 }}>
+            <table className="wsc-table">
+              <thead>
+                <tr>
+                  <th style={{ width: 32 }}></th>
+                  <th>Game Member</th>
+                  <th>Match</th>
+                  <th>Power</th>
+                  <th>Furnace / Troops</th>
+                  <th>Rank</th>
+                  <th>Coords</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r, i) => {
+                  const m = r.prevMember;
+                  const troopsSummary = (r.api.troops || [])
+                    .map((t) => `T${t.tier}${t.fire_crystal_level ? `FC${t.fire_crystal_level}` : ""}`)
+                    .join("/");
+                  return (
+                    <tr key={`${r.api.chiefId || r.api.name}-${i}`}>
+                      <td>
+                        <input
+                          type="checkbox"
+                          checked={r.checked}
+                          onChange={(e) => updateRow(i, { checked: e.target.checked })}
+                        />
+                      </td>
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{r.api.name}</div>
+                        <div style={{ fontSize: 10.5, color: "var(--steel-dim)", fontFamily: "var(--font-mono)" }}>
+                          ID {r.api.chiefId || "—"}
+                        </div>
+                      </td>
+                      <td>
+                        {r.matchKind === "id" && (
+                          <span style={{ fontSize: 11, color: "var(--success)", fontWeight: 700 }}>ID match</span>
+                        )}
+                        {r.matchKind === "exact" && (
+                          <span style={{ fontSize: 11, color: "var(--frost)", fontWeight: 600 }}>Exact</span>
+                        )}
+                        {r.matchKind === "returning" && (
+                          <span style={{ fontSize: 11, color: "var(--amber)", fontWeight: 700 }}>Returning</span>
+                        )}
+                        {r.matchKind === "check" && (
+                          <span style={{ fontSize: 11, color: "var(--amber)", fontWeight: 700 }}>
+                            Check → {m?.name}
+                          </span>
+                        )}
+                        {r.matchKind === "new" && (
+                          <span style={{ fontSize: 11, color: "var(--frost)", fontWeight: 700 }}>+ New</span>
+                        )}
+                        {renameNames && m && r.api.name && r.api.name !== m.name && (
+                          <div style={{ fontSize: 10.5, color: "var(--amber)" }}>
+                            {m.name} → {r.api.name}
+                          </div>
+                        )}
+                      </td>
+                      <td style={{ fontFamily: "var(--font-mono)", whiteSpace: "nowrap" }}>
+                        {r.api.power != null ? fmtPower(r.api.power) : "—"}
+                      </td>
+                      <td style={{ fontFamily: "var(--font-mono)", fontSize: 11.5, whiteSpace: "nowrap" }}>
+                        {r.api.furnaceLevel || "—"}
+                        {troopsSummary ? ` · ${troopsSummary}` : ""}
+                      </td>
+                      <td style={{ fontFamily: "var(--font-mono)" }}>{r.api.rank || "—"}</td>
+                      <td style={{ fontFamily: "var(--font-mono)", fontSize: 11, whiteSpace: "nowrap" }}>
+                        {r.api.mapX != null && r.api.mapY != null ? `${r.api.mapX}:${r.api.mapY}` : "—"}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 6 }}>
+            <div style={{ fontSize: 12, color: "var(--steel-dim)" }}>
+              {planSummary.updates} update · {planSummary.newCount} new · {planSummary.rankChanges} rank change
+              {planSummary.rankChanges !== 1 ? "s" : ""} · {planSummary.renames} rename
+              {planSummary.renames !== 1 ? "s" : ""}
+              {planSummary.markLeft ? ` · ${planSummary.markLeft} mark left` : ""}
+              {planSummary.conflicts ? ` · ${planSummary.conflicts} duplicate skipped` : ""}
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button type="button" className="wsc-btn wsc-btn-sm" onClick={onExportBackup}>
+                <Download size={12} /> Backup first
+              </button>
+              <button type="button" className="wsc-btn" onClick={() => setRows(null)}>
+                &larr; Back
+              </button>
+              <button
+                type="button"
+                className="wsc-btn wsc-btn-primary"
+                disabled={busyMode === "apply" || (planSummary.total === 0 && planSummary.markLeft === 0)}
+                onClick={handleApply}
+              >
+                <Save size={13} />{" "}
+                {busyMode === "apply" ? "Saving…" : `Apply ${planSummary.total + planSummary.markLeft} changes`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </Modal>
+  );
+}

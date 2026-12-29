@@ -45,15 +45,25 @@ import {
   compareMembersForBear,
   expandBearMapGrid,
   formatGameXY,
+  gameXYToTile,
   getNfg713Slots,
   isTypeLocked,
   normalizeConfig,
   packCitySlotsAroundTraps,
   parseBearProfilePaste,
   parseBearScore,
+  planLiveHiveSync,
   tileKey,
 } from "../bearMap.js";
 import { clampViewport, computeFitViewport, computeTerritoryTiles, gridToScreen, screenToGrid } from "../bearCanvas.js";
+import {
+  computeCombatPower,
+  decodeFurnaceLevel,
+  decodeWosTroops,
+  maskWosApiKey,
+  matchWosAllianceMembers,
+  normalizeWosMember,
+} from "../wosSync.js";
 import {
   isValidDiscordWebhookUrl,
   maskDiscordWebhookUrl,
@@ -915,5 +925,110 @@ describe("discord push validation, chunking & channel routing", () => {
     expect(pickDefaultWebhookId(hooks, "canyon")).toBe("h1");
     expect(pickDefaultWebhookId([{ id: "only", defaultFor: "foundry" }], "canyon")).toBe("only");
     expect(pickDefaultWebhookId([], "foundry")).toBe("");
+  });
+});
+
+describe("whiteout stats api helpers, failsafes & live hive sync", () => {
+  it("decodes furnace levels, masks API keys, and computes true combat power", () => {
+    expect(decodeFurnaceLevel(1)).toBe("F1");
+    expect(decodeFurnaceLevel(30)).toBe("F30");
+    expect(decodeFurnaceLevel(33)).toBe("F30");
+    expect(decodeFurnaceLevel(35)).toBe("FC1");
+    expect(decodeFurnaceLevel(75)).toBe("FC9");
+    expect(decodeFurnaceLevel(80)).toBe("FC10");
+    expect(decodeFurnaceLevel("fc10")).toBe("FC10");
+    expect(decodeFurnaceLevel(null)).toBe("");
+
+    expect(maskWosApiKey("wos_1234567890abcdef")).toBe("wos_1234…cdef");
+    expect(maskWosApiKey("")).toBe("");
+
+    expect(
+      computeCombatPower({
+        hero_gear_power: { value: 100 },
+        chief_gear_power: { value: 200 },
+        chief_charm_power: { value: 300 },
+        research_power: { value: 400 },
+        pet_power: { value: 500 },
+        expert_power: { value: 600 },
+        troop_power: { value: 99999 },
+      })
+    ).toBe(2100);
+  });
+
+  it("preserves manual T12 skills and existing troops when API troops list is empty", () => {
+    const existing = {
+      infantry: { troopTier: "T11", fcTroopLevel: "FC8", t12Skills: 2 },
+      lancer: { troopTier: "T10", fcTroopLevel: "FC7", t12Skills: 1 },
+      marksman: { troopTier: "T12", fcTroopLevel: "FC10", t12Skills: 3 },
+    };
+
+    const updated = decodeWosTroops(
+      [
+        { type: "infantry", tier: 12, fire_crystal_level: 10 },
+        { type: "lancer", tier: 11, fire_crystal_level: 9 },
+      ],
+      existing
+    );
+    expect(updated.infantry).toEqual({ troopTier: "T12", fcTroopLevel: "FC10", t12Skills: 2 });
+    expect(updated.lancer).toEqual({ troopTier: "T11", fcTroopLevel: "FC9", t12Skills: 1 });
+    expect(updated.marksman).toEqual({ troopTier: "T12", fcTroopLevel: "FC10", t12Skills: 3 });
+
+    const unchanged = decodeWosTroops([], existing);
+    expect(unchanged).toEqual(existing);
+  });
+
+  it("matches by exact chief_id after rename and triggers partialGuard when API returns too few members", () => {
+    const existingMembers = Array.from({ length: 10 }, (_, i) => ({
+      id: `m${i + 1}`,
+      name: i === 0 ? "OldName" : `Player${i + 1}`,
+      gameId: i === 0 ? "98889477" : `${1000 + i}`,
+      rank: "R3",
+      status: "active",
+      aliases: [],
+    }));
+    const normalized = normalizeWosMember({
+      chief_id: 98889477,
+      nick_name: "FoxyNew",
+      alliance_rank_label: "R4",
+      power: 2181637346,
+      furnace_level: 80,
+      ranks: { labyrinth: 2252, labyrinth_rank: 16 },
+      x: 535,
+      y: 422,
+    });
+    expect(normalized.furnaceLevel).toBe("FC10");
+    expect(normalized.labyrinthScore).toBe(2252);
+
+    const res = matchWosAllianceMembers([normalized], existingMembers, []);
+    expect(res.rows[0].matchKind).toBe("id");
+    expect(res.rows[0].choice).toBe("m1");
+    expect(res.partialGuardTriggered).toBe(true);
+    expect(res.missingActive).toHaveLength(9);
+  });
+
+  it("inverts calibrated State 713 X:Y coordinates and plans non-destructive live hive sync", () => {
+    const cfg = buildPresetConfig("nfg_713");
+    expect(gameXYToTile(542, 431, cfg)).toEqual({ x: 9, y: 5 });
+    expect(gameXYToTile(554, 431, cfg)).toEqual({ x: 21, y: 5 });
+    expect(gameXYToTile(535, 422, cfg)).toEqual({ x: 2, y: 14 });
+
+    const plan = planLiveHiveSync(
+      { ...cfg, cities: [{ id: "c1", x: 1, y: 1, memberId: "m1", locked: false, zone: "" }] },
+      [
+        { memberId: "m1", mapX: 542, mapY: 431 }, // moves to (9,5)
+        { memberId: "m2", mapX: 554, mapY: 431 }, // newly placed at (21,5)
+        { memberId: "m3", mapX: 900, mapY: 900 }, // out of bounds
+      ],
+      [
+        { id: "m1", name: "Alpha", status: "active" },
+        { id: "m2", name: "Beta", status: "active" },
+        { id: "m3", name: "Gamma", status: "active" },
+      ]
+    );
+    expect(plan.moved).toHaveLength(1);
+    expect(plan.added).toHaveLength(1);
+    expect(plan.outOfBounds).toHaveLength(1);
+    expect(plan.config.cities.find((c) => c.memberId === "m1")).toMatchObject({ x: 9, y: 5 });
+    expect(plan.config.cities.find((c) => c.memberId === "m2")).toMatchObject({ x: 21, y: 5 });
   });
 });
