@@ -1076,7 +1076,7 @@ function FoundryEditor({
               value={metaDraft.garrisonLead}
               onChange={(e) => updateMetaField("garrisonLead", e.target.value)}
               onBlur={(e) => saveMetaPatch({ garrisonLead: e.target.value })}
-              placeholder="e.g. Karol/Lloydl/Ligeia"
+              placeholder="e.g. Karol/Lloyd/Ligeia"
             />
           </div>
           <div className="wsc-field" style={{ marginBottom: 0 }}>

@@ -1,6 +1,6 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import { UserPlus, X } from "lucide-react";
-import { fmtDate, fmtNum, fmtPower, matchesSearch, splitRoles } from "../../lib/formatters.js";
+import { displayEventLabel, fmtDate, fmtNum, fmtPower, matchesSearch, splitRoles } from "../../lib/formatters.js";
 import { LabyrinthContext } from "../../context/AppContexts.jsx";
 import { LabyrinthTag, MemberTrend, SeatTag } from "./UI.jsx";
 
@@ -358,7 +358,7 @@ export function PoolPanel({ pool, roster, powerByMember, onToggleAll }) {
         <div style={{ fontSize: 13 }}>
           <span style={{ color: "var(--steel-dim)" }}>Seating from </span>
           <b>
-            {ev.name}
+            {displayEventLabel(ev.name)}
             {ev.session ? ` · ${ev.session}` : ""} — {fmtDate(ev.date)}
           </b>
           <div style={{ fontFamily: "var(--font-mono)", fontSize: 12, color: "var(--steel-dim)", marginTop: 4 }}>

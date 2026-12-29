@@ -208,9 +208,11 @@ export default function App() {
     setOpenEvent(null);
   }, []);
 
-  const loadGuest = useCallback(async () => {
-    setLoading(true);
-    setLoadError("");
+  const loadGuest = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) {
+      setLoading(true);
+      setLoadError("");
+    }
     try {
       const snap = await fetchGuestSnapshot();
       setConfig(snap.config);
@@ -228,9 +230,9 @@ export default function App() {
       lastFetchedRef.current = Date.now();
     } catch (err) {
       console.error("Failed to load guest snapshot:", err);
-      setLoadError(err?.message || "Failed to load guest preview. Please try again.");
+      if (!silent) setLoadError(err?.message || "Failed to load guest preview. Please try again.");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
@@ -291,17 +293,19 @@ export default function App() {
     const onVisible = () => {
       if (document.visibilityState === "visible") {
         window.dispatchEvent(new Event("resize"));
-        if (userId && lastFetchedRef.current && Date.now() - lastFetchedRef.current > 5 * 60 * 1000) {
-          loadAll({ silent: true });
+        if (lastFetchedRef.current && Date.now() - lastFetchedRef.current > 5 * 60 * 1000) {
+          if (userId) loadAll({ silent: true });
+          else if (isGuest) loadGuest({ silent: true });
         }
       }
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
-  }, [userId, loadAll]);
+  }, [userId, isGuest, loadAll, loadGuest]);
 
   useEffect(() => {
     const onKeyDown = (e) => {
+      if (!userId && !isGuest) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setShowQuickSearch((v) => !v);
@@ -317,7 +321,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [toggleSidebar]);
+  }, [userId, isGuest, toggleSidebar]);
 
   useEffect(() => {
     if (userId) return;

@@ -2,7 +2,7 @@ import { Suspense, lazy, useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { CheckCircle2, Flame, LogOut, Shield, Swords, Trophy, Zap } from "lucide-react";
 import { CLASSES, CLASS_COLORS, FC_TROOP_LEVELS } from "../../lib/constants.js";
-import { fmtDate, fmtDateTime, fmtPower, todayStr } from "../../lib/formatters.js";
+import { displayEventLabel, fmtDate, fmtDateTime, fmtPower, todayStr } from "../../lib/formatters.js";
 import { attendedEventIds, breakdownParts, isEventFinal } from "../../lib/reliability.js";
 import { EmptyState, ReadinessGauge, TrendMark } from "../common/UI.jsx";
 
@@ -454,7 +454,7 @@ export function Dashboard({
           <ReadinessGauge score={isNaN(readiness) ? 0 : readiness} />
           <div style={{ fontSize: 12, color: "var(--steel-dim)", textAlign: "center", lineHeight: 1.4 }}>
             {latestEvent
-              ? `Show-up rate at ${latestEvent.name}${latestEvent.session ? ` · ${latestEvent.session}` : ""}.`
+              ? `Show-up rate at ${displayEventLabel(latestEvent.name)}${latestEvent.session ? ` · ${latestEvent.session}` : ""}.`
               : "Log an event to see the show-up rate here."}
           </div>
         </div>
@@ -625,7 +625,7 @@ export function Dashboard({
                   <tr key={ev.id} style={{ cursor: onOpenEvent ? "pointer" : undefined }} onClick={() => onOpenEvent && onOpenEvent(ev)}>
                     <td style={{ color: "var(--steel)" }}>{fmtDate(ev.date)}</td>
                     <td style={{ fontWeight: 600 }}>
-                      {ev.name}
+                      {displayEventLabel(ev.name)}
                       {ev.session ? ` · ${ev.session}` : ""}
                     </td>
                     <td style={{ fontFamily: "var(--font-mono)" }}>{signed}</td>

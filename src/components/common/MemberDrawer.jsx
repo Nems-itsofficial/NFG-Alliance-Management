@@ -1,7 +1,7 @@
 import { useContext, useEffect, useMemo, useState } from "react";
 import { CalendarDays, Flame, MapPin, Pencil, RefreshCw, Shield, Sparkles, Swords, TrendingUp, X } from "lucide-react";
 import { CLASSES, CLASS_COLORS, DURATION_LABELS } from "../../lib/constants.js";
-import { effectiveJoinDate, fcLabel, fmtDate, fmtNum, fmtPower, tierLabel } from "../../lib/formatters.js";
+import { displayEventLabel, effectiveJoinDate, fcLabel, fmtDate, fmtNum, fmtPower, tierLabel } from "../../lib/formatters.js";
 import { breakdownParts } from "../../lib/reliability.js";
 import { fetchMemberCombatStats, upsertCombatStatsBatch } from "../../lib/supabaseApi.js";
 import { computeCombatPower, formatAgeLabel, invokeWosSync, normalizeWosMember } from "../../lib/wosSync.js";
@@ -347,7 +347,7 @@ export function MemberDrawer({
             <div style={{ fontSize: 12, color: "var(--steel-dim)" }}>Loading synced gear…</div>
           ) : !combat || (!hasAnyStat && heroes.length === 0 && chiefGearItems.length === 0 && !combat.chiefGear?.hidden) ? (
             <div style={{ fontSize: 12, color: "var(--steel-dim)" }}>
-              No live gear data yet. Use <b>Sync from Game</b> in Player Data or click <b>Live Gear</b> above.
+              No live gear data yet. Use <b>Game Sync</b> in Player Data or click <b>Live Gear</b> above.
             </div>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -536,7 +536,7 @@ export function MemberDrawer({
                 >
                   <div style={{ minWidth: 0 }}>
                     <div style={{ fontWeight: 600, color: "var(--white)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {ev.name}
+                      {displayEventLabel(ev.name)}
                       {ev.session ? ` · ${ev.session}` : ""}
                     </div>
                     <div style={{ color: "var(--steel-dim)", fontSize: 11 }}>

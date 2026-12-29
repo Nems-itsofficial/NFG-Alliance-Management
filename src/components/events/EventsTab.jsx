@@ -342,7 +342,7 @@ export function EventDetail({
   const handleDelete = () => {
     if (
       window.confirm(
-        `Delete "${event.name}${event.session ? ` · ${event.session}` : ""}" and all its participation data? This can't be undone.`
+        `Delete "${displayEventLabel(event.name)}${event.session ? ` · ${event.session}` : ""}" and all its participation data? This can't be undone.`
       )
     ) {
       onDelete(event.id);
