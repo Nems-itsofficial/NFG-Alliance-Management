@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { LogIn, LogOut, Moon, Plus, Search, Settings, Snowflake, Sun, Upload, Zap } from "lucide-react";
+import { Download, LogIn, LogOut, Moon, Plus, Search, Settings, Snowflake, Sun, Upload, Zap } from "lucide-react";
 import { supabase } from "./supabaseClient.js";
 import Login from "./Login.jsx";
 import "./styles/theme.css";
@@ -49,7 +49,7 @@ import {
   exportFullExcel,
   exportSummaryExcel,
 } from "./lib/excelExports.js";
-import { exportBackupJson, importBackupJson } from "./lib/backup.js";
+import { exportBackupJson, exportRosterCsv, importBackupJson } from "./lib/backup.js";
 import { exportCanyonPng, exportFoundryPng } from "./lib/pngExports.js";
 
 import { BottomNav, Sidebar } from "./components/common/Navigation.jsx";
@@ -1338,6 +1338,15 @@ export default function App() {
     }
   }, [config, members, growth, events, participation, canyonAssignments, foundryAssignments, customAssignments, bearMaps, bearProfiles, growthSnapshots, notify]);
 
+  const exportRosterCsvAction = useCallback(() => {
+    try {
+      const { count } = exportRosterCsv({ config, members, growth, combatPowerMap });
+      notify(`Exported ${count} active member${count !== 1 ? "s" : ""} to CSV.`, "ok");
+    } catch (err) {
+      notify(`CSV export failed: ${err.message}`, "error");
+    }
+  }, [config, members, growth, combatPowerMap, notify]);
+
   const importBackup = useCallback(
     async (file) => {
       const fresh = await importBackupJson(file, config);
@@ -1443,9 +1452,19 @@ export default function App() {
                   <Search size={15} />
                 </button>
                 {!isGuest && tab === "roster" && (
-                  <button className="wsc-btn wsc-btn-primary" onClick={() => setShowAddMember(true)}>
-                    <Plus size={14} /> Add member
-                  </button>
+                  <>
+                    <button
+                      className="wsc-btn"
+                      disabled={roster.length === 0}
+                      onClick={exportRosterCsvAction}
+                      title="Export active roster CSV (ID, Name, FC Level, State, Power, Combat Power)"
+                    >
+                      <Download size={13} /> Export CSV
+                    </button>
+                    <button className="wsc-btn wsc-btn-primary" onClick={() => setShowAddMember(true)}>
+                      <Plus size={14} /> Add member
+                    </button>
+                  </>
                 )}
                 {!isGuest && tab === "growth" && (
                   <>
@@ -1661,6 +1680,7 @@ export default function App() {
               onSave={saveConfig}
               onExportExcel={exportExcel}
               onExportSummary={exportSummary}
+              onExportRosterCsv={exportRosterCsvAction}
               onExportBackup={exportBackup}
               onImportBackup={importBackup}
               onSendDiscord={setDiscordPushPayload}

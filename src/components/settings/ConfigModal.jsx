@@ -18,6 +18,7 @@ export function ConfigModal({
   onSave,
   onExportExcel,
   onExportSummary,
+  onExportRosterCsv,
   onExportBackup,
   onImportBackup,
   onSendDiscord,
@@ -436,6 +437,8 @@ export function ConfigModal({
               <b>Full Workbook:</b> 7 auto-formatted sheets — Roster (with aliases), Player Data (with reliability &amp; Labyrinth), Events, Participation, Canyon, Foundry &amp; Custom Plans.
               <br />
               <b>Executive Summary:</b> 1-page officer digest with Total Power, Rank Split, Top 10 Labyrinth, Attendance Watchlist, FC1–FC10 &amp; T12 breakdowns.
+              <br />
+              <b>Roster CSV:</b> Active IDs, Name, FC Level, State, Power &amp; Combat Power (ready for Discord bots or spreadsheets).
             </div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               <button
@@ -452,6 +455,15 @@ export function ConfigModal({
               >
                 <Download size={13} /> {busyExport === "summary" ? "Building…" : "Executive Summary (.xlsx)"}
               </button>
+              {onExportRosterCsv && (
+                <button
+                  className="wsc-btn wsc-btn-sm"
+                  disabled={!!busyExport}
+                  onClick={() => runExport("csv", onExportRosterCsv)}
+                >
+                  <Download size={13} /> {busyExport === "csv" ? "Building…" : "Roster (.csv)"}
+                </button>
+              )}
             </div>
           </div>
 

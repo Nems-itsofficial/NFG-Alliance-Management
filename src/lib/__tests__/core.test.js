@@ -33,6 +33,7 @@ import {
 import { formatCanyonDiscord, formatFoundryDiscord } from "../discordFormat.js";
 import { FOUNDRY_PNG_THEMES, chunkFoundryCardsZeroOrphan } from "../pngExports.js";
 import {
+  buildRosterCsv,
   buildWeeklySnapshotRow,
   computeMemberGrowthDelta,
   formatChiefGearTier,
@@ -1223,5 +1224,29 @@ describe("wosGear mappers, 100→200 hero gear tiers & weekly growth snapshots",
     expect(delta.powerDelta).toBe(-50_000_000);
     expect(delta.newG200).toBe(1);
     expect(computeMemberGrowthDelta("m1", [wk1])).toBeNull();
+  });
+
+  it("builds an RFC-4180 roster CSV with FC spacing, State, Power, and Combat Power sorted descending", () => {
+    const { csv, count } = buildRosterCsv({
+      stateId: "713",
+      members: [
+        { id: "m1", gameId: " 111 ", name: 'Bob, "Tank"', status: "active" },
+        { id: "m2", gameId: "222", name: "Alice", status: "active" },
+        { id: "m3", gameId: "", name: "NoId", status: "active" },
+        { id: "m4", gameId: "444", name: "LeftGuy", status: "left" },
+      ],
+      growth: [
+        { memberId: "m1", furnaceLevel: "FC9", power: 900_000_000.4 },
+        { memberId: "m2", furnaceLevel: "FC10", power: 1_500_000_000.6 },
+      ],
+      combatPowerMap: { m1: 210_000_000, m2: 340_000_000 },
+    });
+    expect(count).toBe(2);
+    const lines = csv.trim().split("\r\n");
+    expect(lines).toEqual([
+      "ID,Name,FC Level,State,Power,Combat Power",
+      "222,Alice,FC 10,713,1500000001,340000000",
+      '111,"Bob, ""Tank""",FC 9,713,900000000,210000000',
+    ]);
   });
 });

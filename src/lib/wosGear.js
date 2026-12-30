@@ -392,3 +392,45 @@ export function computeMemberGrowthDelta(memberId, snapshots = []) {
     newG200: Math.max(0, Number(curr.g200 || 0) - Number(prev.g200 || 0)),
   };
 }
+
+function escapeCsvCell(value) {
+  const s = value === null || value === undefined ? "" : String(value);
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+/**
+ * Builds an RFC-4180 UTF-8 CSV of active members with non-empty Game IDs.
+ * Columns: ID,Name,FC Level,State,Power,Combat Power
+ */
+export function buildRosterCsv({ members = [], growth = [], combatPowerMap = {}, stateId = "713" } = {}) {
+  const growthById = Object.fromEntries((growth || []).map((g) => [g.memberId, g]));
+  const cleanState = String(stateId || "713").trim();
+
+  const rows = (members || [])
+    .filter((m) => m && m.status !== "left" && String(m.gameId || "").trim() !== "")
+    .map((m) => {
+      const g = growthById[m.id];
+      const rawFc = String(g?.furnaceLevel || "").trim();
+      const fcMatch = rawFc.toUpperCase().match(/^FC(\d+)$/);
+      const fcLevel = fcMatch ? `FC ${fcMatch[1]}` : rawFc;
+      const power = Math.max(0, Math.round(Number(g?.power || 0) || 0));
+      const combatPower = Math.max(0, Math.round(Number(combatPowerMap?.[m.id] || 0) || 0));
+      return {
+        id: String(m.gameId).trim(),
+        name: String(m.name || ""),
+        fcLevel,
+        state: cleanState,
+        power,
+        combatPower,
+      };
+    })
+    .sort((a, b) => b.power - a.power || a.name.localeCompare(b.name));
+
+  const lines = ["ID,Name,FC Level,State,Power,Combat Power"];
+  for (const r of rows) {
+    lines.push(
+      [r.id, r.name, r.fcLevel, r.state, r.power, r.combatPower].map(escapeCsvCell).join(",")
+    );
+  }
+  return { csv: `${lines.join("\r\n")}\r\n`, count: rows.length };
+}
