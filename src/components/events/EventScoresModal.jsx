@@ -21,6 +21,7 @@ export default function EventScoresModal({ config, members = [], onSendDiscord, 
   const [selectedKey, setSelectedKey] = useState("");
   const [detail, setDetail] = useState(null);
   const [boardKey, setBoardKey] = useState("overall");
+  const [scopeView, setScopeView] = useState("nfg"); // "nfg" | "state"
   const [loadingList, setLoadingList] = useState(true);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
@@ -62,7 +63,6 @@ export default function EventScoresModal({ config, members = [], onSendDiscord, 
     invokeWosSync({
       action: "event_scores_detail",
       stateId,
-      aid: allianceAid || undefined,
       slug,
       dateKey,
     })
@@ -104,14 +104,29 @@ export default function EventScoresModal({ config, members = [], onSendDiscord, 
     [playerBoards, boardKey]
   );
 
-  const nfgRows = useMemo(() => {
-    const raw = Array.isArray(activeBoard?.rows) ? activeBoard.rows : [];
-    return raw.filter((r) => {
-      const abbr = String(r?.current?.alliance_abbr || r?.alliance_abbr || "").trim();
-      const cid = String(r?.chief_id || "").trim();
-      return abbr.toLowerCase() === allianceTag.toLowerCase() || (cid && activeGameIds.has(cid));
-    });
-  }, [activeBoard, allianceTag, activeGameIds]);
+  const isNfgRow = (r) => {
+    const abbr = String(r?.current?.alliance_abbr || r?.alliance_abbr || "").trim();
+    const rowAid = String(r?.current?.aid || r?.aid || "").trim();
+    const cid = String(r?.chief_id || "").trim();
+    return (
+      abbr.toLowerCase() === allianceTag.toLowerCase() ||
+      Boolean(allianceAid && rowAid && rowAid === allianceAid) ||
+      Boolean(cid && activeGameIds.has(cid))
+    );
+  };
+
+  const allBoardRows = useMemo(
+    () => (Array.isArray(activeBoard?.rows) ? activeBoard.rows : []),
+    [activeBoard]
+  );
+
+  const nfgRows = useMemo(
+    () => allBoardRows.filter(isNfgRow),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [allBoardRows, allianceTag, allianceAid, activeGameIds]
+  );
+
+  const visibleRows = scopeView === "state" ? allBoardRows : nfgRows;
 
   const shoutoutText = useMemo(() => {
     if (!detail || nfgRows.length === 0) return "";
@@ -165,19 +180,39 @@ export default function EventScoresModal({ config, members = [], onSendDiscord, 
           </select>
         </div>
 
-        {playerBoards.length > 1 && (
-          <div className="wsc-tabs" style={{ flexWrap: "wrap" }}>
-            {playerBoards.map((b) => (
-              <button
-                key={b.key}
-                type="button"
-                className={`wsc-tab ${boardKey === b.key ? "active" : ""}`}
-                style={{ padding: "4px 10px", fontSize: 11.5 }}
-                onClick={() => setBoardKey(b.key)}
-              >
-                {b.key === "overall" ? "Overall" : b.name || b.key.replace("_", " ")}
-              </button>
-            ))}
+        {playerBoards.length > 0 && (
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+            {playerBoards.length > 1 ? (
+              <div className="wsc-tabs" style={{ flexWrap: "wrap" }}>
+                {playerBoards.map((b) => (
+                  <button
+                    key={b.key}
+                    type="button"
+                    className={`wsc-tab ${boardKey === b.key ? "active" : ""}`}
+                    style={{ padding: "4px 10px", fontSize: 11.5 }}
+                    onClick={() => setBoardKey(b.key)}
+                  >
+                    {b.key === "overall" ? "Overall" : b.name || b.key.replace("_", " ")}
+                  </button>
+                ))}
+              </div>
+            ) : <span />}
+            <div className="wsc-tabs">
+              {[
+                ["nfg", `[${allianceTag}] Only (${nfgRows.length})`],
+                ["state", `State ${stateId} Top 100 (${allBoardRows.length})`],
+              ].map(([k, lbl]) => (
+                <button
+                  key={k}
+                  type="button"
+                  className={`wsc-tab ${scopeView === k ? "active" : ""}`}
+                  style={{ padding: "4px 10px", fontSize: 11.5 }}
+                  onClick={() => setScopeView(k)}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
           </div>
         )}
 
@@ -212,10 +247,18 @@ export default function EventScoresModal({ config, members = [], onSendDiscord, 
               body="Pick an event above to view NFG's Top-100 state placements."
             />
           )
-        ) : nfgRows.length === 0 ? (
+        ) : visibleRows.length === 0 ? (
           <EmptyState
-            title={`No [${allianceTag}] members on this Top-100 board`}
-            body="Missing members scored below the Top-100 cutoff (not zero)."
+            title={
+              scopeView === "state"
+                ? "No ranked players on this board"
+                : `No [${allianceTag}] members on this Top-100 board`
+            }
+            body={
+              scopeView === "state"
+                ? "This event leaderboard has no rows yet."
+                : `Missing members scored below the Top-100 cutoff (not zero). Switch to State ${stateId} Top 100 to view the full board.`
+            }
           />
         ) : (
           <div className="wsc-scroll" style={{ maxHeight: 340, overflow: "auto", border: "1px solid var(--border-soft)", borderRadius: 10 }}>
@@ -228,14 +271,36 @@ export default function EventScoresModal({ config, members = [], onSendDiscord, 
                 </tr>
               </thead>
               <tbody>
-                {nfgRows.map((r, i) => {
+                {visibleRows.map((r, i) => {
                   const name = r?.current?.nick_name || r?.nick_name || `ID ${r?.chief_id || "—"}`;
+                  const abbr = String(r?.current?.alliance_abbr || r?.alliance_abbr || "").trim();
+                  const isMine = isNfgRow(r);
                   return (
-                    <tr key={`${r.chief_id || name}-${i}`}>
+                    <tr
+                      key={`${r.chief_id || name}-${i}`}
+                      style={scopeView === "state" && isMine ? { background: "var(--accent-soft)" } : undefined}
+                    >
                       <td style={{ fontFamily: "var(--font-mono)", fontWeight: 700, color: r.rank <= 3 ? "var(--amber)" : "var(--frost)" }}>
                         #{r.rank}
                       </td>
-                      <td style={{ fontWeight: 600, color: "var(--white)" }}>{name}</td>
+                      <td style={{ fontWeight: 600, color: "var(--white)" }}>
+                        {name}
+                        {scopeView === "state" && abbr && (
+                          <span
+                            className="wsc-pill"
+                            style={{
+                              marginLeft: 7,
+                              fontSize: 10,
+                              fontFamily: "var(--font-mono)",
+                              background: isMine ? "var(--accent-soft)" : "var(--panel-2)",
+                              color: isMine ? "var(--frost)" : "var(--steel-dim)",
+                              border: isMine ? "1px solid var(--border-strong)" : "1px solid var(--border-soft)",
+                            }}
+                          >
+                            [{abbr}]
+                          </span>
+                        )}
+                      </td>
                       <td style={{ textAlign: "right", fontFamily: "var(--font-mono)", color: "var(--steel)" }}>
                         {fmtNum(r.score || 0)}
                       </td>
