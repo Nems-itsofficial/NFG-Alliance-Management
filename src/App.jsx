@@ -191,7 +191,8 @@ export default function App() {
   }, []);
 
   const userId = session?.user?.id || null;
-  const isGuest = session === null && guestMode;
+  const isSignedOut = session === null;
+  const isGuest = isSignedOut && guestMode;
 
   const enterGuestMode = useCallback(() => {
     try {
@@ -360,10 +361,10 @@ export default function App() {
       }
       setGuestMode(false);
       loadAll({ silent: false });
-    } else if (session === null && guestMode) {
+    } else if (isSignedOut && guestMode) {
       loadGuest();
     }
-  }, [userId, session, guestMode, loadAll, loadGuest]);
+  }, [userId, isSignedOut, guestMode, loadAll, loadGuest]);
 
   // Keep Guest users out of officer-only tabs
   useEffect(() => {
