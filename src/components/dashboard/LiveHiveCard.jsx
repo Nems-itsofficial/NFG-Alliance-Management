@@ -143,6 +143,7 @@ export default function LiveHiveCard({ baseBearMap, liveHiveRows, members, growt
     const container = wrapRef.current;
     if (!container || !hasCoords) return;
     const onWheel = (e) => {
+      if (!e.ctrlKey && !e.metaKey) return;
       e.preventDefault();
       e.stopPropagation();
       const rect = (canvasRef.current || container).getBoundingClientRect();
@@ -432,7 +433,7 @@ export default function LiveHiveCard({ baseBearMap, liveHiveRows, members, growt
               color: "rgba(203, 224, 240, 0.65)",
             }}
           >
-            Drag to pan · Scroll / pinch to zoom · Click a city for coords
+            Drag to pan · Ctrl+Scroll or +/- to zoom · Click a city for coords
           </div>
         )}
       </div>

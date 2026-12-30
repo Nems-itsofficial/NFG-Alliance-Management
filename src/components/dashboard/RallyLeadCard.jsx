@@ -175,7 +175,10 @@ export default function RallyLeadCard({
         />
       ) : (
         <>
-          <div className="wsc-scroll" style={{ maxHeight: 420, overflow: "auto" }}>
+          <div
+            className={limitMode === "10" ? undefined : "wsc-scroll"}
+            style={limitMode === "10" ? { overflowX: "auto" } : { maxHeight: 540, overflow: "auto" }}
+          >
             <table className="wsc-table">
               <thead>
                 <tr>

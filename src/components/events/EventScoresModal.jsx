@@ -22,6 +22,7 @@ export default function EventScoresModal({ config, members = [], onSendDiscord, 
   const [detail, setDetail] = useState(null);
   const [boardKey, setBoardKey] = useState("overall");
   const [scopeView, setScopeView] = useState("nfg"); // "nfg" | "state"
+  const [windowMode, setWindowMode] = useState("60d"); // "60d" | "all"
   const [loadingList, setLoadingList] = useState(true);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
@@ -83,6 +84,13 @@ export default function EventScoresModal({ config, members = [], onSendDiscord, 
       active = false;
     };
   }, [selectedKey, stateId, allianceAid]);
+
+  const filteredEvents = useMemo(() => {
+    if (windowMode === "all") return eventsList;
+    const cutoff = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const recent = eventsList.filter((e) => String(e.date_key || "").slice(0, 10) >= cutoff);
+    return recent.length >= 3 ? recent : eventsList;
+  }, [eventsList, windowMode]);
 
   const activeGameIds = useMemo(
     () =>
@@ -164,20 +172,38 @@ export default function EventScoresModal({ config, members = [], onSendDiscord, 
           <select
             className="wsc-select"
             style={{ flex: 1, minWidth: 220 }}
-            disabled={loadingList || eventsList.length === 0}
+            disabled={loadingList || filteredEvents.length === 0}
             value={selectedKey}
             onChange={(e) => setSelectedKey(e.target.value)}
           >
-            {eventsList.length === 0 ? (
+            {filteredEvents.length === 0 ? (
               <option value="">{loadingList ? "Loading State events…" : "No events found"}</option>
             ) : (
-              eventsList.map((e) => (
+              filteredEvents.map((e) => (
                 <option key={`${e.slug}::${e.date_key}`} value={`${e.slug}::${e.date_key}`}>
                   {e.title || `${e.name || e.slug} (${e.date_key})`}
                 </option>
               ))
             )}
           </select>
+          {eventsList.length > 0 && (
+            <div className="wsc-tabs">
+              {[
+                ["60d", "60d"],
+                ["all", "All"],
+              ].map(([k, lbl]) => (
+                <button
+                  key={k}
+                  type="button"
+                  className={`wsc-tab ${windowMode === k ? "active" : ""}`}
+                  style={{ padding: "4px 9px", fontSize: 11 }}
+                  onClick={() => setWindowMode(k)}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {playerBoards.length > 0 && (

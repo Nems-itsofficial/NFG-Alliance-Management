@@ -31,10 +31,11 @@ export function TrendMark({ trend, withLabel, detail }) {
   );
 }
 
-export function MemberTrend({ id }) {
+export function MemberTrend({ id, hideZero = false }) {
   const r = useContext(ReliabilityContext)[id];
   if (!r || !r.trendVisible) return null;
   const pct = Math.round(r.recent.rate * 100);
+  if (hideZero && pct === 0 && !r.flagged) return null;
   const title = `Recent unreliability ${pct}% (last ${RELIABILITY.window} sign-ups) vs ${Math.round(r.all.rate * 100)}% all-time${r.flagged ? " · flagged" : ""}`;
   return (
     <span

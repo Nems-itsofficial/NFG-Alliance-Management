@@ -209,6 +209,7 @@ export function Dashboard({
 }) {
   const activeMembers = members.filter((m) => m.status !== "left");
   const [view, setView] = useState("flagged");
+  const [dashTab, setDashTab] = useState("overview"); // "overview" | "intel"
   const today = todayStr();
 
   const unreliable = useMemo(
@@ -424,6 +425,54 @@ export function Dashboard({
         )}
       </div>
 
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14, flexWrap: "wrap", gap: 8 }}>
+        <div className="wsc-tabs">
+          {[
+            ["overview", "Overview"],
+            ["intel", isGuest ? "Troop Progress" : "Combat & Growth"],
+          ].map(([k, lbl]) => (
+            <button
+              key={k}
+              type="button"
+              className={`wsc-tab ${dashTab === k ? "active" : ""}`}
+              style={{ padding: "6px 14px", fontSize: 12.5 }}
+              onClick={() => setDashTab(k)}
+            >
+              {lbl}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {dashTab === "intel" ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          {!isGuest && (
+            <Suspense fallback={null}>
+              <RallyLeadCard
+                members={members}
+                growth={growth}
+                combatStats={combatStats}
+                loading={combatStatsLoading}
+                onInspectMember={onInspectMember}
+              />
+            </Suspense>
+          )}
+          {!isGuest && (
+            <Suspense fallback={null}>
+              <AllianceGrowthCard
+                snapshots={growthSnapshots}
+                members={members}
+                onInspectMember={onInspectMember}
+                onCaptureSnapshot={onCaptureSnapshot}
+                capturing={capturingSnapshot}
+              />
+            </Suspense>
+          )}
+          <EndgameProgressChart members={activeMembers} growth={growth} />
+          <T12SkillCard members={activeMembers} growth={growth} />
+        </div>
+      ) : (
+      <>
       <div
         className="wsc-grid"
         style={{ gridTemplateColumns: "repeat(auto-fit, minmax(165px, 1fr))", marginBottom: 16 }}
@@ -465,10 +514,6 @@ export function Dashboard({
               : "Log an event to see the show-up rate here."}
           </div>
         </div>
-        <EndgameProgressChart members={activeMembers} growth={growth} />
-      </div>
-
-      <div style={{ marginTop: 14 }}>
         <Suspense fallback={null}>
           <LiveHiveCard
             baseBearMap={baseBearMap}
@@ -480,38 +525,6 @@ export function Dashboard({
           />
         </Suspense>
       </div>
-
-      <div style={{ marginTop: 14 }}>
-        <T12SkillCard members={activeMembers} growth={growth} />
-      </div>
-
-      {!isGuest && (
-        <div style={{ marginTop: 14 }}>
-          <Suspense fallback={null}>
-            <RallyLeadCard
-              members={members}
-              growth={growth}
-              combatStats={combatStats}
-              loading={combatStatsLoading}
-              onInspectMember={onInspectMember}
-            />
-          </Suspense>
-        </div>
-      )}
-
-      {!isGuest && (
-        <div style={{ marginTop: 14 }}>
-          <Suspense fallback={null}>
-            <AllianceGrowthCard
-              snapshots={growthSnapshots}
-              members={members}
-              onInspectMember={onInspectMember}
-              onCaptureSnapshot={onCaptureSnapshot}
-              capturing={capturingSnapshot}
-            />
-          </Suspense>
-        </div>
-      )}
 
       {!isGuest && (
       <div
@@ -673,6 +686,8 @@ export function Dashboard({
           </div>
         )}
       </div>
+      </>
+      )}
     </div>
   );
 }

@@ -1503,6 +1503,24 @@ export default function App() {
                 >
                   <Search size={15} />
                 </button>
+                {!isGuest && tab === "dashboard" && (
+                  <>
+                    <button
+                      className="wsc-btn"
+                      onClick={() => setShowEventScores(true)}
+                      title="State 713 Event Leaderboards (Officer Project, Armament, BiA, KoI)"
+                    >
+                      <Trophy size={13} /> Event Scores
+                    </button>
+                    <button
+                      className="wsc-btn wsc-btn-primary"
+                      onClick={() => setShowWosSync(true)}
+                      title="Pull live Roster, Troops, Gear & Hive from Whiteout Stats API"
+                    >
+                      <Zap size={13} /> Game Sync
+                    </button>
+                  </>
+                )}
                 {!isGuest && tab === "roster" && (
                   <>
                     <button
@@ -1549,18 +1567,9 @@ export default function App() {
                   </>
                 )}
                 {!isGuest && tab === "events" && (
-                  <>
-                    <button
-                      className="wsc-btn"
-                      onClick={() => setShowEventScores(true)}
-                      title="View NFG Top-100 Event Leaderboards (Officer Project, Armament, BiA, KoI)"
-                    >
-                      <Trophy size={13} /> Event Scores
-                    </button>
-                    <button className="wsc-btn wsc-btn-primary" onClick={() => setShowAddEvent(true)}>
-                      <Plus size={14} /> Add event
-                    </button>
-                  </>
+                  <button className="wsc-btn wsc-btn-primary" onClick={() => setShowAddEvent(true)}>
+                    <Plus size={14} /> Add event
+                  </button>
                 )}
                 <div className="wsc-mobile-only">
                   <button
@@ -1651,6 +1660,7 @@ export default function App() {
                   onPurgeNow={deleteMember}
                   onEdit={(m) => setMemberModal(m)}
                   leaverDestinations={config.wosApiConfig?.leaverDestinations || {}}
+                  leaverDestinationsCheckedAt={config.wosApiConfig?.leaverDestinationsCheckedAt || ""}
                   homeState={String(config.wosApiConfig?.stateId || "713")}
                   homeTag={String(config.wosApiConfig?.allianceTag || "NFG")}
                   onCheckDestinations={checkLeaverDestinations}

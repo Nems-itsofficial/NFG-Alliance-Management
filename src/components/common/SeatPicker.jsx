@@ -79,6 +79,11 @@ export function SeatPicker({
         <div style={{ display: "flex", gap: 6 }}>
           <div
             className="wsc-input"
+            title={
+              current && powerByMember[current.id]
+                ? `${current.name} · Total Power: ${fmtNum(powerByMember[current.id])}`
+                : undefined
+            }
             style={{
               flex: 1,
               minWidth: 0,
@@ -104,37 +109,30 @@ export function SeatPicker({
               )}
             </span>
             {current ? (
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
                 <LabyrinthTag id={current.id} />
                 {combatMap?.[current.id] > 0 && (
                   <span
                     style={{ color: "var(--frost)", fontFamily: "var(--font-mono)", fontSize: 11, fontWeight: 600 }}
-                    title={`True Combat Power (Hero Gear + Chief Gear + Charms + Research + Pet + Expert): ${fmtNum(combatMap[current.id])}`}
+                    title={`Power without troops: ${fmtNum(combatMap[current.id])}${powerByMember[current.id] ? ` · Total: ${fmtNum(powerByMember[current.id])}` : ""}`}
                   >
                     ⚔ {fmtPower(combatMap[current.id])}
                   </span>
                 )}
-                <MemberTrend id={current.id} />
-                {powerByMember[current.id] ? (
-                  <span
-                    style={{ color: "var(--steel-dim)", fontFamily: "var(--font-mono)", fontSize: 11.5 }}
-                    title={`Total Power: ${fmtNum(powerByMember[current.id])}`}
-                  >
-                    {fmtPower(powerByMember[current.id])}
-                  </span>
-                ) : null}
+                <MemberTrend id={current.id} hideZero />
               </span>
             ) : null}
           </div>
           {onSelectSub && !subValue && !pickingSub && (
             <button
               type="button"
-              className="wsc-btn wsc-btn-sm"
-              style={{ padding: "5px 8px", fontSize: 11.5, color: "var(--amber)" }}
+              className="wsc-btn wsc-btn-icon"
+              style={{ color: "var(--amber)" }}
+              aria-label="Pair backup Sub"
               title="Pair a backup Substitute on this seat (exports as Primary / Sub)"
               onClick={() => setPickingSub(true)}
             >
-              <UserPlus size={12} /> Sub
+              <UserPlus size={13} />
             </button>
           )}
           <button
@@ -174,9 +172,9 @@ export function SeatPicker({
                 >
                   <span>{subMember ? subMember.name : subValue}</span>
                   {subMember && (
-                    <span style={{ display: "inline-flex", alignItems: "center" }}>
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
                       <LabyrinthTag id={subMember.id} />
-                      <MemberTrend id={subMember.id} />
+                      <MemberTrend id={subMember.id} hideZero />
                     </span>
                   )}
                 </div>
@@ -367,12 +365,12 @@ export function SeatPicker({
                     {combatMap?.[m.id] > 0 && (
                       <span
                         style={{ color: "var(--frost)", fontFamily: "var(--font-mono)", fontSize: 11, fontWeight: 600 }}
-                        title={`True Combat Power: ${fmtNum(combatMap[m.id])}`}
+                        title={`Power without troops: ${fmtNum(combatMap[m.id])}`}
                       >
                         ⚔ {fmtPower(combatMap[m.id])}
                       </span>
                     )}
-                    <MemberTrend id={m.id} />
+                    <MemberTrend id={m.id} hideZero />
                     {powerByMember[m.id] ? (
                       <span
                         style={{ color: "var(--steel-dim)", fontFamily: "var(--font-mono)", fontSize: 11.5 }}

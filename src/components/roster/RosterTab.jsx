@@ -551,6 +551,7 @@ export function LeaversTab({
   onPurgeNow,
   onEdit,
   leaverDestinations = {},
+  leaverDestinationsCheckedAt = "",
   homeState = "713",
   homeTag = "NFG",
   onCheckDestinations,
@@ -577,16 +578,23 @@ export function LeaversTab({
           Auto-purges {retentionDays} days after leaving · configurable in Settings.
         </div>
         {onCheckDestinations && (
-          <button
-            type="button"
-            className="wsc-btn wsc-btn-sm"
-            disabled={checkingDestinations || checkableCount === 0}
-            onClick={onCheckDestinations}
-            title={`Look up where ${checkableCount} former member${checkableCount !== 1 ? "s" : ""} went via Whiteout Stats`}
-          >
-            <Compass size={13} />{" "}
-            {checkingDestinations ? "Checking…" : "Check Destinations"}
-          </button>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            {leaverDestinationsCheckedAt && (
+              <span style={{ fontSize: 11.5, color: "var(--steel-dim)", fontFamily: "var(--font-mono)" }}>
+                Checked {fmtDate(leaverDestinationsCheckedAt.slice(0, 10))}
+              </span>
+            )}
+            <button
+              type="button"
+              className="wsc-btn wsc-btn-sm"
+              disabled={checkingDestinations || checkableCount === 0}
+              onClick={onCheckDestinations}
+              title={`Look up where ${checkableCount} former member${checkableCount !== 1 ? "s" : ""} went via Whiteout Stats`}
+            >
+              <Compass size={13} />{" "}
+              {checkingDestinations ? "Checking…" : "Check Destinations"}
+            </button>
+          </div>
         )}
       </div>
       <div className="wsc-card" style={{ padding: 0, overflow: "hidden" }}>
