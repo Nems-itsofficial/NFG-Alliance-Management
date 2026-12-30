@@ -1,7 +1,7 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import { UserPlus, X } from "lucide-react";
 import { displayEventLabel, fmtDate, fmtNum, fmtPower, matchesSearch, splitRoles } from "../../lib/formatters.js";
-import { LabyrinthContext } from "../../context/AppContexts.jsx";
+import { LabyrinthContext, CombatPowerContext } from "../../context/AppContexts.jsx";
 import { LabyrinthTag, MemberTrend, SeatTag } from "./UI.jsx";
 
 export function SeatPicker({
@@ -18,12 +18,16 @@ export function SeatPicker({
   placeholder,
 }) {
   const lab = useContext(LabyrinthContext);
+  const combatMap = useContext(CombatPowerContext);
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState(false);
   const [focused, setFocused] = useState(false);
   const [highlighted, setHighlighted] = useState(0);
   const [pickingSub, setPickingSub] = useState(false);
+  const [sortMode, setSortMode] = useState("labyrinth");
   const itemRefs = useRef([]);
+
+  const hasAnyCombat = Object.values(combatMap || {}).some((v) => v > 0);
 
   const current = roster.find((m) => m.id === value) || null;
   const isFreeText = !!value && !current;
@@ -44,6 +48,11 @@ export function SeatPicker({
       .sort((a, b) => {
         const diff = rank(a) - rank(b);
         if (diff !== 0) return diff;
+        if (sortMode === "combat" && hasAnyCombat) {
+          const ca = combatMap?.[a.id] || 0;
+          const cb = combatMap?.[b.id] || 0;
+          if (ca !== cb) return cb - ca;
+        }
         const la = lab[a.id]?.rank ?? Infinity;
         const lb = lab[b.id]?.rank ?? Infinity;
         if (la !== lb) return la - lb;
@@ -95,13 +104,21 @@ export function SeatPicker({
               )}
             </span>
             {current ? (
-              <span style={{ display: "inline-flex", alignItems: "center", flexShrink: 0 }}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
                 <LabyrinthTag id={current.id} />
+                {combatMap?.[current.id] > 0 && (
+                  <span
+                    style={{ color: "var(--frost)", fontFamily: "var(--font-mono)", fontSize: 11, fontWeight: 600 }}
+                    title={`True Combat Power (Hero Gear + Chief Gear + Charms + Research + Pet + Expert): ${fmtNum(combatMap[current.id])}`}
+                  >
+                    ⚔ {fmtPower(combatMap[current.id])}
+                  </span>
+                )}
                 <MemberTrend id={current.id} />
                 {powerByMember[current.id] ? (
                   <span
                     style={{ color: "var(--steel-dim)", fontFamily: "var(--font-mono)", fontSize: 11.5 }}
-                    title={fmtNum(powerByMember[current.id])}
+                    title={`Total Power: ${fmtNum(powerByMember[current.id])}`}
                   >
                     {fmtPower(powerByMember[current.id])}
                   </span>
@@ -261,6 +278,54 @@ export function SeatPicker({
       />
       {showList && (
         <div className="wsc-dropdown wsc-scroll">
+          {pool && hasAnyCombat && candidates.length > 0 && (
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 6,
+                padding: "5px 10px",
+                borderBottom: "1px solid var(--border-soft)",
+                fontSize: 11,
+                color: "var(--steel-dim)",
+                position: "sticky",
+                top: 0,
+                background: "var(--panel-solid)",
+                zIndex: 2,
+              }}
+            >
+              <span>Sort pickers</span>
+              <div style={{ display: "inline-flex", gap: 4 }}>
+                {[
+                  ["labyrinth", "Lab"],
+                  ["combat", "Combat"],
+                ].map(([k, lbl]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      setSortMode(k);
+                      setHighlighted(0);
+                    }}
+                    style={{
+                      padding: "2px 7px",
+                      borderRadius: 5,
+                      border: `1px solid ${sortMode === k ? "var(--border-strong)" : "var(--border-soft)"}`,
+                      background: sortMode === k ? "var(--accent-soft)" : "transparent",
+                      color: sortMode === k ? "var(--frost)" : "var(--steel-dim)",
+                      fontSize: 10.5,
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           {candidates.length === 0 ? (
             <div style={{ padding: 10, fontSize: 12.5, color: "var(--steel-dim)" }}>
               {pool
@@ -297,13 +362,21 @@ export function SeatPicker({
                       <SeatTag title="Seating them adds them to the event as a Joiner">Not signed up</SeatTag>
                     )}
                   </span>
-                  <span style={{ display: "inline-flex", alignItems: "center", flexShrink: 0 }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
                     <LabyrinthTag id={m.id} />
+                    {combatMap?.[m.id] > 0 && (
+                      <span
+                        style={{ color: "var(--frost)", fontFamily: "var(--font-mono)", fontSize: 11, fontWeight: 600 }}
+                        title={`True Combat Power: ${fmtNum(combatMap[m.id])}`}
+                      >
+                        ⚔ {fmtPower(combatMap[m.id])}
+                      </span>
+                    )}
                     <MemberTrend id={m.id} />
                     {powerByMember[m.id] ? (
                       <span
                         style={{ color: "var(--steel-dim)", fontFamily: "var(--font-mono)", fontSize: 11.5 }}
-                        title={fmtNum(powerByMember[m.id])}
+                        title={`Total Power: ${fmtNum(powerByMember[m.id])}`}
                       >
                         {fmtPower(powerByMember[m.id])}
                       </span>
@@ -321,6 +394,7 @@ export function SeatPicker({
 
 export function PoolPanel({ pool, roster, powerByMember, onToggleAll }) {
   const lab = useContext(LabyrinthContext);
+  const combatMap = useContext(CombatPowerContext);
   const [open, setOpen] = useState(false);
   const [sortBy, setSortBy] = useState("labyrinth");
   useEffect(() => {
@@ -329,7 +403,11 @@ export function PoolPanel({ pool, roster, powerByMember, onToggleAll }) {
 
   const sortMembers = (list) =>
     [...list].sort((a, b) => {
-      if (sortBy === "labyrinth") {
+      if (sortBy === "combat") {
+        const ca = combatMap?.[a.id] ? Number(combatMap[a.id]) : -1;
+        const cb = combatMap?.[b.id] ? Number(combatMap[b.id]) : -1;
+        if (ca !== cb) return cb - ca;
+      } else if (sortBy === "labyrinth") {
         const la = lab[a.id]?.rank ?? Infinity;
         const lb = lab[b.id]?.rank ?? Infinity;
         if (la !== lb) return la - lb;
@@ -392,6 +470,7 @@ export function PoolPanel({ pool, roster, powerByMember, onToggleAll }) {
             <div className="wsc-tabs">
               {[
                 ["labyrinth", "Labyrinth"],
+                ["combat", "Combat"],
                 ["power", "Power"],
                 ["name", "Name"],
               ].map(([k, lbl]) => (
@@ -424,8 +503,13 @@ export function PoolPanel({ pool, roster, powerByMember, onToggleAll }) {
                   >
                     {m.name}
                     {isSub(m) && <SeatTag tone="amber">Sub</SeatTag>}
-                    <span style={{ marginLeft: 4, display: "inline-flex", alignItems: "center" }}>
+                    <span style={{ marginLeft: 4, display: "inline-flex", alignItems: "center", gap: 4 }}>
                       <LabyrinthTag id={m.id} />
+                      {combatMap?.[m.id] > 0 && (
+                        <span style={{ fontSize: 10.5, fontFamily: "var(--font-mono)", color: "var(--frost)" }}>
+                          ⚔ {fmtPower(combatMap[m.id])}
+                        </span>
+                      )}
                       <MemberTrend id={m.id} />
                     </span>
                   </span>

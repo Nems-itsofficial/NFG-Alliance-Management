@@ -10,8 +10,10 @@ import {
   fetchAllCombatStats,
   fetchAllData,
   fetchBearData,
+  fetchGrowthSnapshots,
   foundryToRow,
   growthPayload,
+  growthSnapshotToRow,
   memberToRow,
   partToRow,
 } from "./supabaseApi.js";
@@ -38,10 +40,12 @@ export async function exportBackupJson({
   customAssignments,
   bearMaps,
   bearProfiles,
+  growthSnapshots,
 }) {
   let finalBearMaps = bearMaps;
   let finalBearProfiles = bearProfiles;
   let finalCombatStats = [];
+  let finalSnapshots = growthSnapshots;
   if (!Array.isArray(finalBearMaps) || !Array.isArray(finalBearProfiles)) {
     try {
       const freshBear = await fetchBearData();
@@ -57,6 +61,13 @@ export async function exportBackupJson({
   } catch {
     finalCombatStats = [];
   }
+  if (!Array.isArray(finalSnapshots)) {
+    try {
+      finalSnapshots = await fetchGrowthSnapshots();
+    } catch {
+      finalSnapshots = [];
+    }
+  }
   const payload = {
     config,
     members,
@@ -69,8 +80,9 @@ export async function exportBackupJson({
     bearMaps: finalBearMaps,
     bearProfiles: finalBearProfiles,
     memberCombatStats: finalCombatStats,
+    growthSnapshots: finalSnapshots,
     exportedAt: new Date().toISOString(),
-    version: 4,
+    version: 5,
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
@@ -98,6 +110,8 @@ export async function importBackupJson(file, fallbackConfig) {
   const oldBearMaps = data.bearMaps || [];
   const oldBearProfiles = data.bearProfiles || [];
   const oldCombatStats = data.memberCombatStats || [];
+  const hasSnapshots = Array.isArray(data.growthSnapshots);
+  const oldSnapshots = hasSnapshots ? data.growthSnapshots : [];
   const cfg = data.config || fallbackConfig;
 
   for (const [table, col] of [
@@ -111,6 +125,7 @@ export async function importBackupJson(file, fallbackConfig) {
     ["foundry_assignments", "id"],
     ["custom_assignments", "id"],
     ["members", "id"],
+    ...(hasSnapshots ? [["growth_snapshots", "id"]] : []),
   ]) {
     const { error } = await supabase.from(table).delete().not(col, "is", null);
     if (error) throw new Error(`Failed clearing ${table}: ${error.message}`);
@@ -200,6 +215,18 @@ export async function importBackupJson(file, fallbackConfig) {
     if (!newMemberId) continue;
     const { error } = await supabase.from("member_combat_stats").insert(combatStatsToRow({ ...cs, memberId: newMemberId }));
     if (error) throw new Error(`Failed restoring combat stats: ${error.message}`);
+  }
+
+  for (const snap of oldSnapshots) {
+    const remappedMetrics = {};
+    for (const [oldId, val] of Object.entries(snap?.memberMetrics || {})) {
+      const nextId = memberIdMap[oldId];
+      if (nextId) remappedMetrics[nextId] = val;
+    }
+    const { error } = await supabase
+      .from("growth_snapshots")
+      .upsert(growthSnapshotToRow({ ...snap, memberMetrics: remappedMetrics }), { onConflict: "week_key" });
+    if (error) throw new Error(`Failed restoring growth snapshot "${snap.weekKey || ""}": ${error.message}`);
   }
 
   const { error: cfgErr } = await supabase

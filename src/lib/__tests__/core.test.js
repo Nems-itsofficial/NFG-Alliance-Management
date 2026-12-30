@@ -33,6 +33,16 @@ import {
 import { formatCanyonDiscord, formatFoundryDiscord } from "../discordFormat.js";
 import { FOUNDRY_PNG_THEMES, chunkFoundryCardsZeroOrphan } from "../pngExports.js";
 import {
+  buildWeeklySnapshotRow,
+  computeMemberGrowthDelta,
+  formatChiefGearTier,
+  getHeroGearStyle,
+  getWeekKey,
+  summarizeHeroGear,
+  wosChiefGearSlot,
+  wosHeroGearSlot,
+} from "../wosGear.js";
+import {
   BEAR_PRESETS,
   BEAR_SORT_KEYS,
   LOCK_MODES,
@@ -1100,5 +1110,118 @@ describe("whiteout stats api helpers, failsafes & live hive sync", () => {
     expect(res.suggestions.length).toBeGreaterThanOrEqual(1);
     const msg = formatBearMovesDiscord(res.suggestions, "NFG Live Hive");
     expect(msg).toContain("TopRally");
+  });
+});
+
+describe("wosGear mappers, 100→200 hero gear tiers & weekly growth snapshots", () => {
+  it("maps generic / Kingshot slot labels to authentic Whiteout Survival names and avoids double-T Chief Gear", () => {
+    expect(wosHeroGearSlot("Helmet").label).toBe("Goggles");
+    expect(wosHeroGearSlot("Gloves").label).toBe("Gauntlets");
+    expect(wosHeroGearSlot("Armor").label).toBe("Belt");
+    expect(wosHeroGearSlot("Boots").label).toBe("Boots");
+    expect(wosHeroGearSlot("", "Guardian Gauntlets").short).toBe("Gau");
+
+    expect(wosChiefGearSlot("Helmet")).toBe("Cap");
+    expect(wosChiefGearSlot("Charm")).toBe("Watch");
+    expect(wosChiefGearSlot("Chest")).toBe("Coat");
+    expect(wosChiefGearSlot("Legs")).toBe("Pants");
+    expect(wosChiefGearSlot("Accessory")).toBe("Ring");
+    expect(wosChiefGearSlot("Weapon")).toBe("Cudgel");
+
+    expect(formatChiefGearTier("Red T6", 3)).toBe("Red T6 · 3★");
+    expect(formatChiefGearTier(5, 2)).toBe("T5 · 2★");
+    expect(formatChiefGearTier(4, 0)).toBe("T4");
+  });
+
+  it("assigns distinct 100→200 empowerment color brackets and summarizes heroes accurately", () => {
+    expect(getHeroGearStyle({ quality_label: "Blue Gear", enhancement_level: 0 }).key).toBe("rare");
+    expect(getHeroGearStyle({ quality_label: "Epic Gear", enhancement_level: 40 }).key).toBe("epic");
+    expect(getHeroGearStyle({ quality_label: "Mythic Gear", enhancement_level: 100 }).key).toBe("mythic");
+    expect(getHeroGearStyle({ red: true, enhancement_level: 119 }).key).toBe("red1");
+    expect(getHeroGearStyle({ red: true, enhancement_level: 139 }).key).toBe("red2");
+    expect(getHeroGearStyle({ red: true, enhancement_level: 159 }).key).toBe("red3");
+    expect(getHeroGearStyle({ red: true, enhancement_level: 179 }).key).toBe("red4");
+    expect(getHeroGearStyle({ red: true, enhancement_level: 199 }).key).toBe("red5");
+    const maxStyle = getHeroGearStyle({ red: true, enhancement_level: 200 });
+    expect(maxStyle.key).toBe("max200");
+    expect(maxStyle.isMax).toBe(true);
+
+    const summary = summarizeHeroGear([
+      {
+        name: "Elif",
+        exclusive_gear_level: 9,
+        gear: [
+          { red: true, enhancement_level: 200, refine_level: 20 },
+          { red: true, enhancement_level: 179, refine_level: 15 },
+          { red: true, enhancement_level: 139, refine_level: 12 },
+          { red: false, enhancement_level: 100, refine_level: 10 },
+        ],
+      },
+      { name: "Gisela", exclusive_gear_level: 7, gear: [] },
+    ]);
+    expect(summary.totalPieces).toBe(4);
+    expect(summary.redCount).toBe(3);
+    expect(summary.max200Count).toBe(1);
+    expect(summary.high160Count).toBe(2);
+    expect(summary.maxMastery).toBe(20);
+    expect(summary.maxWidget).toBe(9);
+    expect(summary.topBracket).toBe("max200");
+    expect(summary.topHeroes).toEqual(["Elif", "Gisela"]);
+  });
+
+  it("computes ISO Monday week keys, builds compact snapshots, and calculates combat/kill deltas", () => {
+    expect(getWeekKey("2026-12-30T14:00:00Z")).toBe("2026-12-28");
+    expect(getWeekKey("2027-01-03T12:00:00Z")).toBe("2026-12-28");
+    expect(getWeekKey("2027-01-04T00:00:00Z")).toBe("2027-01-04");
+
+    const members = [
+      { id: "m1", name: "Alpha", status: "active" },
+      { id: "m2", name: "LeftOne", status: "left" },
+    ];
+    const growth = [
+      {
+        memberId: "m1",
+        power: 1_500_000_000,
+        furnaceLevel: "FC10",
+        classes: { infantry: { troopTier: "T12" } },
+      },
+    ];
+    const combatStats = [
+      {
+        memberId: "m1",
+        kills: 500_000_000,
+        powerStats: {
+          hero_gear_power: { value: 40_000_000 },
+          chief_gear_power: { value: 20_000_000 },
+          chief_charm_power: { value: 25_000_000 },
+          research_power: { value: 110_000_000 },
+          pet_power: { value: 30_000_000 },
+          expert_power: { value: 45_000_000 },
+          troop_power: { value: 1_000_000_000 },
+        },
+        heroes: [{ name: "Elif", gear: [{ red: true, enhancement_level: 200 }] }],
+      },
+    ];
+
+    const wk1 = buildWeeklySnapshotRow({ members, growth, combatStats, date: "2026-12-28T10:00:00Z" });
+    expect(wk1.weekKey).toBe("2026-12-28");
+    expect(wk1.memberCount).toBe(1);
+    expect(wk1.totalCombatPower).toBe(270_000_000);
+    expect(wk1.fc10Count).toBe(1);
+    expect(wk1.t12Count).toBe(1);
+    expect(wk1.memberMetrics.m1.g200).toBe(1);
+
+    const wk2 = {
+      weekKey: "2027-01-04",
+      memberMetrics: {
+        m1: { p: 1_450_000_000, cp: 295_000_000, k: 550_000_000, f: 1, t12: 1, g200: 2 },
+      },
+    };
+    const delta = computeMemberGrowthDelta("m1", [wk1, wk2]);
+    expect(delta.cpDelta).toBe(25_000_000);
+    expect(delta.killsDelta).toBe(50_000_000);
+    expect(delta.powerDelta).toBe(-50_000_000);
+    expect(delta.newG200).toBe(1);
+    expect(computeMemberGrowthDelta("m1", [wk1])).toBeNull();
   });
 });

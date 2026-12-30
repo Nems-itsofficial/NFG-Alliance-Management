@@ -5,6 +5,13 @@ import { displayEventLabel, effectiveJoinDate, fcLabel, fmtDate, fmtNum, fmtPowe
 import { breakdownParts } from "../../lib/reliability.js";
 import { fetchMemberCombatStats, upsertCombatStatsBatch } from "../../lib/supabaseApi.js";
 import { computeCombatPower, formatAgeLabel, invokeWosSync, normalizeWosMember } from "../../lib/wosSync.js";
+import {
+  computeMemberGrowthDelta,
+  formatChiefGearTier,
+  getHeroGearStyle,
+  wosChiefGearSlot,
+  wosHeroGearSlot,
+} from "../../lib/wosGear.js";
 import { LabyrinthContext, ReliabilityContext } from "../../context/AppContexts.jsx";
 import { RankBadge, RoleBadge, TenureLabel, TrendMark } from "./UI.jsx";
 
@@ -18,6 +25,7 @@ export function MemberDrawer({
   onEditGrowth,
   notify,
   isGuest = false,
+  growthSnapshots = [],
 }) {
   const lab = useContext(LabyrinthContext)[member?.id];
   const rel = useContext(ReliabilityContext)[member?.id];
@@ -117,6 +125,10 @@ export function MemberDrawer({
   const effJoin = effectiveJoinDate(member);
   const ps = combat?.powerStats || {};
   const combatPowerTotal = computeCombatPower(ps);
+  const growthDelta = useMemo(
+    () => (isGuest ? null : computeMemberGrowthDelta(member?.id, growthSnapshots)),
+    [isGuest, member?.id, growthSnapshots]
+  );
   const nowSec = Math.floor(Date.now() / 1000);
   const isShielded = Boolean(combat?.shieldEndtime && combat.shieldEndtime > nowSec);
   const isBurning = Boolean(combat?.burnEndtime && combat.burnEndtime > nowSec);
@@ -384,6 +396,36 @@ export function MemberDrawer({
                 </div>
               )}
 
+              {growthDelta && (
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    flexWrap: "wrap",
+                    gap: 8,
+                    padding: "7px 10px",
+                    borderRadius: 8,
+                    background: "var(--surface-sub)",
+                    border: "1px solid var(--border-soft)",
+                    fontSize: 11.5,
+                  }}
+                >
+                  <span style={{ color: "var(--steel-dim)", display: "inline-flex", alignItems: "center", gap: 5 }}>
+                    <TrendingUp size={12} color="var(--success)" />
+                    Since {fmtDate(growthDelta.fromDate)}
+                  </span>
+                  <div style={{ display: "flex", gap: 10, fontFamily: "var(--font-mono)", flexWrap: "wrap" }}>
+                    <span style={{ color: growthDelta.cpDelta > 0 ? "var(--success)" : growthDelta.cpDelta < 0 ? "var(--danger)" : "var(--steel-dim)" }}>
+                      {growthDelta.cpDelta >= 0 ? "+" : ""}{fmtPower(growthDelta.cpDelta)} combat
+                    </span>
+                    <span style={{ color: growthDelta.killsDelta > 0 ? "var(--amber)" : "var(--steel-dim)" }}>
+                      {growthDelta.killsDelta >= 0 ? "+" : ""}{fmtPower(growthDelta.killsDelta)} kills
+                    </span>
+                  </div>
+                </div>
+              )}
+
               {heroes.length > 0 && (
                 <div>
                   <div style={{ fontSize: 10.5, fontWeight: 700, color: "var(--steel-dim)", textTransform: "uppercase", marginBottom: 6 }}>
@@ -424,23 +466,29 @@ export function MemberDrawer({
                         </div>
                         {Array.isArray(h.gear) && h.gear.length > 0 && (
                           <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-                            {h.gear.map((g, gi) => (
-                              <span
-                                key={g.eid || `${g.slot}-${gi}`}
-                                style={{
-                                  fontSize: 10,
-                                  fontFamily: "var(--font-mono)",
-                                  padding: "1px 6px",
-                                  borderRadius: 4,
-                                  border: `1px solid ${g.red ? "rgba(236, 104, 91, 0.5)" : "var(--border-soft)"}`,
-                                  color: g.red ? "var(--danger)" : "var(--steel)",
-                                  background: g.red ? "rgba(236, 104, 91, 0.1)" : "transparent",
-                                }}
-                              >
-                                {String(g.slot || "").slice(0, 4)} +{g.enhancement_level ?? g.gear_level ?? 0}
-                                {g.refine_level ? ` M${g.refine_level}` : ""}
-                              </span>
-                            ))}
+                            {h.gear.map((g, gi) => {
+                              const slotMeta = wosHeroGearSlot(g.slot, g.name);
+                              const gs = getHeroGearStyle(g);
+                              return (
+                                <span
+                                  key={g.eid || `${g.slot}-${gi}`}
+                                  title={`${slotMeta.label} · ${gs.bracket} · Enhancement +${gs.level}${g.refine_level ? ` · Mastery Lv.${g.refine_level}` : ""}${h.exclusive_gear_level ? ` · Widget +${h.exclusive_gear_level}` : ""}`}
+                                  style={{
+                                    fontSize: 10,
+                                    fontFamily: "var(--font-mono)",
+                                    fontWeight: gs.isMax ? 700 : 600,
+                                    padding: "1px 6px",
+                                    borderRadius: 4,
+                                    border: `1px solid ${gs.border}`,
+                                    color: gs.color,
+                                    background: gs.bg,
+                                  }}
+                                >
+                                  {slotMeta.short} +{gs.level}
+                                  {g.refine_level ? ` M${g.refine_level}` : ""}
+                                </span>
+                              );
+                            })}
                           </div>
                         )}
                       </div>
@@ -472,9 +520,9 @@ export function MemberDrawer({
                           }}
                         >
                           <div style={{ color: "var(--white)", fontWeight: 600 }}>
-                            {it.slot || `Slot ${idx + 1}`}{" "}
+                            {wosChiefGearSlot(it.slot)}{" "}
                             <span style={{ color: "var(--steel-dim)", fontFamily: "var(--font-mono)" }}>
-                              T{it.tier ?? "?"}{it.star ? ` · ${it.star}★` : ""}
+                              {formatChiefGearTier(it.tier, it.star)}
                             </span>
                           </div>
                           {Array.isArray(it.gems) && it.gems.length > 0 && (

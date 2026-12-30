@@ -403,7 +403,7 @@ export async function fetchAllCombatStats() {
 export async function fetchLiveHiveRows() {
   const { data, error } = await supabase
     .from("member_combat_stats")
-    .select("member_id, chief_id, map_x, map_y, kills, vip, shield_endtime, burn_endtime, synced_at");
+    .select("member_id, chief_id, map_x, map_y, kills, vip, shield_endtime, burn_endtime, power_stats, synced_at");
   if (error) return [];
   return (data || []).map((r) => ({
     memberId: r.member_id,
@@ -414,8 +414,54 @@ export async function fetchLiveHiveRows() {
     vip: r.vip ?? null,
     shieldEndtime: r.shield_endtime ?? null,
     burnEndtime: r.burn_endtime ?? null,
+    powerStats: r.power_stats && typeof r.power_stats === "object" ? r.power_stats : {},
     syncedAt: r.synced_at || "",
   }));
+}
+
+export const rowToGrowthSnapshot = (r) => ({
+  id: r.id,
+  weekKey: r.week_key,
+  capturedAt: r.captured_at || "",
+  memberCount: Number(r.member_count || 0),
+  totalPower: Number(r.total_power || 0),
+  totalCombatPower: Number(r.total_combat_power || 0),
+  totalKills: Number(r.total_kills || 0),
+  fc10Count: Number(r.fc10_count || 0),
+  t12Count: Number(r.t12_count || 0),
+  memberMetrics: r.member_metrics && typeof r.member_metrics === "object" ? r.member_metrics : {},
+});
+
+export const growthSnapshotToRow = (s) => ({
+  week_key: s.weekKey,
+  captured_at: s.capturedAt || new Date().toISOString(),
+  member_count: Math.round(Number(s.memberCount || 0)),
+  total_power: Math.round(Number(s.totalPower || 0)),
+  total_combat_power: Math.round(Number(s.totalCombatPower || 0)),
+  total_kills: Math.round(Number(s.totalKills || 0)),
+  fc10_count: Math.round(Number(s.fc10Count || 0)),
+  t12_count: Math.round(Number(s.t12Count || 0)),
+  member_metrics: s.memberMetrics && typeof s.memberMetrics === "object" ? s.memberMetrics : {},
+});
+
+export async function fetchGrowthSnapshots() {
+  const { data, error } = await supabase
+    .from("growth_snapshots")
+    .select("*")
+    .order("week_key", { ascending: true })
+    .limit(52);
+  if (error) throw new Error(error.message);
+  return (data || []).map(rowToGrowthSnapshot);
+}
+
+export async function upsertGrowthSnapshot(row) {
+  const { data, error } = await supabase
+    .from("growth_snapshots")
+    .upsert(growthSnapshotToRow(row), { onConflict: "week_key" })
+    .select()
+    .single();
+  if (error) throw new Error(error.message);
+  return rowToGrowthSnapshot(data);
 }
 
 /**

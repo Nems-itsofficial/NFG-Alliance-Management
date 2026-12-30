@@ -44,6 +44,7 @@ export function WosSyncModal({
   const [partialGuard, setPartialGuard] = useState(false);
   const [selectedMissingIds, setSelectedMissingIds] = useState(() => new Set());
   const [renameNames, setRenameNames] = useState(true);
+  const [reviewTab, setReviewTab] = useState("all"); // "all" | "new" | "missing" | "changes"
   const [lastResult, setLastResult] = useState(null); // { summary, snapshot }
 
   const toggleMissingId = (id) => {
@@ -133,6 +134,7 @@ export function WosSyncModal({
       setMissingActive(matched.missingActive);
       setPartialGuard(matched.partialGuardTriggered);
       setSelectedMissingIds(new Set());
+      setReviewTab("all");
       setSyncMeta({
         allianceName: res.alliance?.name || allianceTag,
         allianceInfo: res.alliance
@@ -213,6 +215,42 @@ export function WosSyncModal({
       setBusyMode("");
     }
   };
+
+  const newRowsWithIdx = useMemo(
+    () =>
+      (rows || [])
+        .map((r, idx) => ({ r, idx }))
+        .filter(({ r }) => r.matchKind === "new" || r.matchKind === "returning"),
+    [rows]
+  );
+
+  const changeRowsWithIdx = useMemo(
+    () =>
+      (rows || [])
+        .map((r, idx) => ({ r, idx }))
+        .filter(({ r }) => {
+          const m = r.prevMember;
+          return (
+            r.matchKind === "check" ||
+            Boolean(m && r.api.name && r.api.name !== m.name) ||
+            Boolean(m && r.api.rank && r.api.rank !== m.rank)
+          );
+        }),
+    [rows]
+  );
+
+  const toggleAllNew = (checked) => {
+    setRows((prev) =>
+      prev.map((r) => (r.matchKind === "new" || r.matchKind === "returning" ? { ...r, checked } : r))
+    );
+  };
+
+  const visibleRowsWithIdx = useMemo(() => {
+    if (!rows) return [];
+    if (reviewTab === "new") return newRowsWithIdx;
+    if (reviewTab === "changes") return changeRowsWithIdx;
+    return rows.map((r, idx) => ({ r, idx }));
+  }, [rows, reviewTab, newRowsWithIdx, changeRowsWithIdx]);
 
   const planSummary = useMemo(() => {
     if (!rows) return null;
@@ -664,106 +702,266 @@ export function WosSyncModal({
             <div style={{ color: "var(--danger)", fontSize: 12.5 }}>{errorMsg}</div>
           )}
 
-          <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "center", fontSize: 12.5 }}>
-            <label style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+            <div className="wsc-tabs">
+              {[
+                ["all", `All (${rows.length})`],
+                ["new", `New Players (${newRowsWithIdx.length})`],
+                ["missing", `Left / Missing (${missingActive.length})`],
+                ...(changeRowsWithIdx.length > 0 ? [["changes", `Changes (${changeRowsWithIdx.length})`]] : []),
+              ].map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={`wsc-tab ${reviewTab === key ? "active" : ""}`}
+                  onClick={() => setReviewTab(key)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer", fontSize: 12 }}>
               <input type="checkbox" checked={renameNames} onChange={(e) => setRenameNames(e.target.checked)} />
-              Apply name changes (saves old name as alias)
+              Apply name changes (saves alias)
             </label>
-            {missingActive.length > 0 && (
-              <label
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 6,
-                  cursor: partialGuard ? "not-allowed" : "pointer",
-                  opacity: partialGuard ? 0.5 : 1,
-                }}
-              >
-                <input
-                  type="checkbox"
-                  disabled={partialGuard}
-                  checked={
-                    !partialGuard &&
-                    missingActive.length > 0 &&
-                    missingActive.every((m) => selectedMissingIds.has(m.id))
-                  }
-                  onChange={(e) => toggleAllMissing(e.target.checked)}
-                />
-                {missingActive.length === 1
-                  ? "Mark 1 missing member as left"
-                  : `Mark all ${missingActive.length} missing as left`}
-              </label>
-            )}
           </div>
 
-          {missingActive.length > 0 && (
+          {reviewTab === "all" && (newRowsWithIdx.length > 0 || missingActive.length > 0) && (
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                flexWrap: "wrap",
+                padding: "8px 12px",
+                borderRadius: 9,
+                background: "var(--surface-sub)",
+                border: "1px solid var(--border-soft)",
+                fontSize: 12,
+              }}
+            >
+              {newRowsWithIdx.length > 0 && (
+                <button
+                  type="button"
+                  className="wsc-btn wsc-btn-sm"
+                  style={{ color: "var(--frost)", borderColor: "var(--border-strong)" }}
+                  onClick={() => setReviewTab("new")}
+                >
+                  Review {newRowsWithIdx.length} new player{newRowsWithIdx.length !== 1 ? "s" : ""} →
+                </button>
+              )}
+              {missingActive.length > 0 && (
+                <button
+                  type="button"
+                  className="wsc-btn wsc-btn-sm"
+                  style={{ color: "var(--amber)", borderColor: "rgba(242, 201, 76, 0.45)" }}
+                  onClick={() => setReviewTab("missing")}
+                >
+                  Review {missingActive.length} missing / left →
+                </button>
+              )}
+            </div>
+          )}
+
+          {reviewTab === "new" ? (
+            <div
+              style={{
+                background: "var(--surface-sub)",
+                border: "1px solid var(--border-strong)",
+                borderRadius: 10,
+                padding: "10px 12px",
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
+                <div style={{ fontSize: 12, fontWeight: 600, color: "var(--frost)" }}>
+                  New / Returning in live game roster ({newRowsWithIdx.length}) — uncheck anyone you don&apos;t want added:
+                </div>
+                {newRowsWithIdx.length > 0 && (
+                  <label style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer", fontSize: 12 }}>
+                    <input
+                      type="checkbox"
+                      checked={newRowsWithIdx.length > 0 && newRowsWithIdx.every(({ r }) => r.checked)}
+                      onChange={(e) => toggleAllNew(e.target.checked)}
+                    />
+                    Select all new
+                  </label>
+                )}
+              </div>
+              {newRowsWithIdx.length === 0 ? (
+                <div style={{ fontSize: 12.5, color: "var(--steel-dim)", padding: "12px 4px" }}>
+                  No new or returning players detected in this sync.
+                </div>
+              ) : (
+                <div className="wsc-scroll" style={{ maxHeight: 310, overflowY: "auto", display: "flex", flexDirection: "column", gap: 5 }}>
+                  {newRowsWithIdx.map(({ r, idx }) => {
+                    const troopsSummary = (r.api.troops || [])
+                      .map((t) => `T${t.tier}${t.fire_crystal_level ? `FC${t.fire_crystal_level}` : ""}`)
+                      .join("/");
+                    return (
+                      <label
+                        key={`${r.api.chiefId || r.api.name}-${idx}`}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 8,
+                          padding: "7px 9px",
+                          borderRadius: 7,
+                          cursor: "pointer",
+                          background: r.checked ? "var(--accent-soft)" : "transparent",
+                          border: "1px solid var(--border-soft)",
+                          fontSize: 12.5,
+                          flexWrap: "wrap",
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={r.checked}
+                          onChange={(e) => updateRow(idx, { checked: e.target.checked })}
+                        />
+                        <span
+                          style={{
+                            fontFamily: "var(--font-mono)",
+                            fontSize: 11,
+                            fontWeight: 700,
+                            color: "var(--frost)",
+                            minWidth: 24,
+                          }}
+                        >
+                          {r.api.rank || "—"}
+                        </span>
+                        <span style={{ fontWeight: 600, color: "var(--white)" }}>{r.api.name}</span>
+                        {r.matchKind === "returning" && (
+                          <span
+                            className="wsc-pill"
+                            style={{ fontSize: 10, background: "rgba(242, 201, 76, 0.16)", color: "var(--amber)" }}
+                          >
+                            Returning
+                          </span>
+                        )}
+                        <span style={{ fontSize: 11, color: "var(--steel-dim)", fontFamily: "var(--font-mono)" }}>
+                          ID {r.api.chiefId || "—"}
+                        </span>
+                        <span style={{ fontSize: 11, color: "var(--steel)", fontFamily: "var(--font-mono)" }}>
+                          {r.api.power != null ? fmtPower(r.api.power) : "—"}
+                          {r.api.furnaceLevel ? ` · ${r.api.furnaceLevel}` : ""}
+                          {troopsSummary ? ` · ${troopsSummary}` : ""}
+                        </span>
+                        <span
+                          style={{
+                            marginLeft: "auto",
+                            fontSize: 11,
+                            fontWeight: 600,
+                            color: r.checked ? "var(--success)" : "var(--steel-dim)",
+                          }}
+                        >
+                          {r.checked ? "Will add to roster" : "Skip"}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : reviewTab === "missing" ? (
             <div
               style={{
                 background: "var(--surface-sub)",
                 border: "1px solid rgba(242, 201, 76, 0.4)",
                 borderRadius: 10,
-                padding: "9px 12px",
+                padding: "10px 12px",
               }}
             >
-              <div style={{ fontSize: 12, fontWeight: 600, color: "var(--amber)", marginBottom: 6 }}>
-                Not in live game roster ({missingActive.length}) — select anyone who actually left (others stay active):
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
+                <div style={{ fontSize: 12, fontWeight: 600, color: "var(--amber)" }}>
+                  Not in live game roster ({missingActive.length}) — select anyone who actually left (others stay active):
+                </div>
+                {missingActive.length > 0 && (
+                  <label
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                      cursor: partialGuard ? "not-allowed" : "pointer",
+                      opacity: partialGuard ? 0.5 : 1,
+                      fontSize: 12,
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      disabled={partialGuard}
+                      checked={
+                        !partialGuard &&
+                        missingActive.length > 0 &&
+                        missingActive.every((m) => selectedMissingIds.has(m.id))
+                      }
+                      onChange={(e) => toggleAllMissing(e.target.checked)}
+                    />
+                    {missingActive.length === 1 ? "Mark as left" : `Mark all ${missingActive.length} as left`}
+                  </label>
+                )}
               </div>
-              <div className="wsc-scroll" style={{ maxHeight: 130, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 }}>
-                {missingActive.map((miss) => {
-                  const checked = !partialGuard && selectedMissingIds.has(miss.id);
-                  return (
-                    <label
-                      key={miss.id}
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 8,
-                        padding: "5px 8px",
-                        borderRadius: 7,
-                        cursor: partialGuard ? "not-allowed" : "pointer",
-                        opacity: partialGuard ? 0.5 : 1,
-                        background: checked ? "rgba(236, 104, 91, 0.12)" : "transparent",
-                        fontSize: 12.5,
-                      }}
-                    >
-                      <input
-                        type="checkbox"
-                        disabled={partialGuard}
-                        checked={checked}
-                        onChange={() => toggleMissingId(miss.id)}
-                      />
-                      <span
+              {missingActive.length === 0 ? (
+                <div style={{ fontSize: 12.5, color: "var(--steel-dim)", padding: "12px 4px" }}>
+                  Everyone on your active roster is still in the live game roster.
+                </div>
+              ) : (
+                <div className="wsc-scroll" style={{ maxHeight: 310, overflowY: "auto", display: "flex", flexDirection: "column", gap: 5 }}>
+                  {missingActive.map((miss) => {
+                    const checked = !partialGuard && selectedMissingIds.has(miss.id);
+                    return (
+                      <label
+                        key={miss.id}
                         style={{
-                          fontFamily: "var(--font-mono)",
-                          fontSize: 11,
-                          fontWeight: 700,
-                          color: "var(--frost)",
-                          minWidth: 24,
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 8,
+                          padding: "7px 9px",
+                          borderRadius: 7,
+                          cursor: partialGuard ? "not-allowed" : "pointer",
+                          opacity: partialGuard ? 0.5 : 1,
+                          background: checked ? "rgba(236, 104, 91, 0.12)" : "transparent",
+                          border: "1px solid var(--border-soft)",
+                          fontSize: 12.5,
                         }}
                       >
-                        {miss.rank || "—"}
-                      </span>
-                      <span style={{ fontWeight: 600, color: "var(--white)" }}>{miss.name}</span>
-                      <span style={{ fontSize: 11, color: "var(--steel-dim)", fontFamily: "var(--font-mono)" }}>
-                        {miss.gameId ? `ID ${miss.gameId}` : "No Game ID"}
-                      </span>
-                      <span
-                        style={{
-                          marginLeft: "auto",
-                          fontSize: 11,
-                          fontWeight: 600,
-                          color: checked ? "var(--danger)" : "var(--steel-dim)",
-                        }}
-                      >
-                        {checked ? "Will mark left" : "Keep active"}
-                      </span>
-                    </label>
-                  );
-                })}
-              </div>
+                        <input
+                          type="checkbox"
+                          disabled={partialGuard}
+                          checked={checked}
+                          onChange={() => toggleMissingId(miss.id)}
+                        />
+                        <span
+                          style={{
+                            fontFamily: "var(--font-mono)",
+                            fontSize: 11,
+                            fontWeight: 700,
+                            color: "var(--frost)",
+                            minWidth: 24,
+                          }}
+                        >
+                          {miss.rank || "—"}
+                        </span>
+                        <span style={{ fontWeight: 600, color: "var(--white)" }}>{miss.name}</span>
+                        <span style={{ fontSize: 11, color: "var(--steel-dim)", fontFamily: "var(--font-mono)" }}>
+                          {miss.gameId ? `ID ${miss.gameId}` : "No Game ID"}
+                        </span>
+                        <span
+                          style={{
+                            marginLeft: "auto",
+                            fontSize: 11,
+                            fontWeight: 600,
+                            color: checked ? "var(--danger)" : "var(--steel-dim)",
+                          }}
+                        >
+                          {checked ? "Will mark left" : "Keep active"}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
             </div>
-          )}
-
+          ) : (
           <div
             className="wsc-scroll"
             style={{
@@ -786,7 +984,7 @@ export function WosSyncModal({
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r, i) => {
+                {visibleRowsWithIdx.map(({ r, idx: i }) => {
                   const m = r.prevMember;
                   const troopsSummary = (r.api.troops || [])
                     .map((t) => `T${t.tier}${t.fire_crystal_level ? `FC${t.fire_crystal_level}` : ""}`)
@@ -847,6 +1045,7 @@ export function WosSyncModal({
               </tbody>
             </table>
           </div>
+          )}
 
           <div
             style={{

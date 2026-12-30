@@ -4,19 +4,23 @@ import { supabase } from "./supabaseClient.js";
 import Login from "./Login.jsx";
 import "./styles/theme.css";
 
-import { LabyrinthContext, ReliabilityContext } from "./context/AppContexts.jsx";
+import { CombatPowerContext, LabyrinthContext, ReliabilityContext } from "./context/AppContexts.jsx";
 import { daysAgo, detectLegion, fmtDate, planTypeOf, todayStr, uid } from "./lib/formatters.js";
 import { computeReliability } from "./lib/reliability.js";
 import { allSeatedMemberIds, carryOverFoundryMeta } from "./lib/seats.js";
 import { computeLabyrinthRanks } from "./lib/trackerParser.js";
+import { computeCombatPower } from "./lib/wosSync.js";
+import { buildWeeklySnapshotRow } from "./lib/wosGear.js";
 import {
   bearMapToRow,
   bearProfileToRow,
   canyonToRow,
   customToRow,
   eventToRow,
+  fetchAllCombatStats,
   fetchAllData,
   fetchBearData,
+  fetchGrowthSnapshots,
   fetchGuestSnapshot,
   fetchLiveHiveRows,
   foundryToRow,
@@ -36,6 +40,7 @@ import {
   runTrackerUndo,
   runWosSyncApply,
   runWosSyncUndo,
+  upsertGrowthSnapshot,
 } from "./lib/supabaseApi.js";
 import {
   exportCanyonTemplate,
@@ -98,9 +103,15 @@ export default function App() {
   const [bearMaps, setBearMaps] = useState(null); // null = not fetched yet (loaded lazily on tab open)
   const [bearProfiles, setBearProfiles] = useState(null);
   const [liveHiveRows, setLiveHiveRows] = useState([]);
+  const [combatStats, setCombatStats] = useState([]);
+  const [combatStatsLoading, setCombatStatsLoading] = useState(false);
+  const [growthSnapshots, setGrowthSnapshots] = useState([]);
+  const [capturingSnapshot, setCapturingSnapshot] = useState(false);
   const [bearLoading, setBearLoading] = useState(false);
   const bearLoadedRef = useRef(false);
   const bearFetchInFlightRef = useRef(false);
+  const combatLoadedRef = useRef(false);
+  const combatFetchInFlightRef = useRef(false);
 
   const [showConfig, setShowConfig] = useState(false);
   const [configSection, setConfigSection] = useState("general");
@@ -224,6 +235,8 @@ export default function App() {
       setFoundryAssignments([]);
       setCustomAssignments([]);
       setLiveHiveRows(snap.liveHiveRows);
+      setCombatStats([]);
+      setGrowthSnapshots([]);
       setBearMaps(snap.bearMaps);
       setBearProfiles([]);
       bearLoadedRef.current = true;
@@ -242,11 +255,13 @@ export default function App() {
       setLoadError("");
     }
     try {
-      const [data, hive] = await Promise.all([
+      const [data, hive, snaps] = await Promise.all([
         fetchAllData(),
         fetchLiveHiveRows().catch(() => []),
+        fetchGrowthSnapshots().catch(() => []),
       ]);
       setLiveHiveRows(hive);
+      setGrowthSnapshots(snaps);
       const retention = data.config.leaverRetentionDays ?? 90;
       const purgedIds = data.members
         .filter((m) => m.status === "left" && daysAgo(m.leftDate) > retention)
@@ -328,6 +343,10 @@ export default function App() {
     setBearMaps(null);
     setBearProfiles(null);
     setLiveHiveRows([]);
+    setCombatStats([]);
+    setGrowthSnapshots([]);
+    combatLoadedRef.current = false;
+    combatFetchInFlightRef.current = false;
     bearLoadedRef.current = false;
     bearFetchInFlightRef.current = false;
   }, [userId]);
@@ -376,8 +395,36 @@ export default function App() {
       });
   }, [userId, tab, notify]);
 
+  // Lazy-load full combat stats & hero gear for officer Rally-Lead card on Dashboard
+  useEffect(() => {
+    if (!userId || tab !== "dashboard" || combatLoadedRef.current || combatFetchInFlightRef.current) return;
+    combatFetchInFlightRef.current = true;
+    setCombatStatsLoading(true);
+    fetchAllCombatStats()
+      .then((rows) => {
+        combatLoadedRef.current = true;
+        setCombatStats(rows || []);
+      })
+      .catch(() => {
+        setCombatStats([]);
+      })
+      .finally(() => {
+        combatFetchInFlightRef.current = false;
+        setCombatStatsLoading(false);
+      });
+  }, [userId, tab]);
+
   const reliability = useMemo(() => computeReliability(participation, events, todayStr()), [participation, events]);
   const labyrinthRanks = useMemo(() => computeLabyrinthRanks(growth, members), [growth, members]);
+  const combatPowerMap = useMemo(() => {
+    if (isGuest) return {};
+    const map = {};
+    (liveHiveRows || []).forEach((r) => {
+      const cp = computeCombatPower(r.powerStats);
+      if (cp > 0) map[r.memberId] = cp;
+    });
+    return map;
+  }, [liveHiveRows, isGuest]);
 
   const lastActivityByMember = useMemo(() => {
     const map = {};
@@ -1040,37 +1087,103 @@ export default function App() {
     [config.wosApiConfig]
   );
 
+  const captureWeeklySnapshot = useCallback(
+    async ({ silent = false, overrideMembers, overrideGrowth, overrideCombatStats } = {}) => {
+      if (isGuest) return;
+      if (!silent) setCapturingSnapshot(true);
+      try {
+        const useCombat = Array.isArray(overrideCombatStats)
+          ? overrideCombatStats
+          : combatStats.length > 0
+            ? combatStats
+            : await fetchAllCombatStats().catch(() => []);
+        const draft = buildWeeklySnapshotRow({
+          members: overrideMembers || members,
+          growth: overrideGrowth || growth,
+          combatStats: useCombat,
+        });
+        const saved = await upsertGrowthSnapshot(draft);
+        setGrowthSnapshots((prev) => {
+          const map = new Map(prev.map((s) => [s.weekKey, s]));
+          map.set(saved.weekKey, saved);
+          return [...map.values()].sort((a, b) => String(a.weekKey || "").localeCompare(String(b.weekKey || "")));
+        });
+        if (!silent) notify(`Saved weekly snapshot (${saved.weekKey}).`, "ok");
+      } catch (err) {
+        if (!silent) notify(`Couldn't save weekly snapshot: ${err?.message || "unknown error"}`, "error");
+      } finally {
+        if (!silent) setCapturingSnapshot(false);
+      }
+    },
+    [isGuest, combatStats, members, growth, notify]
+  );
+
   const recordWosSyncTimestamp = useCallback(
     (field) => patchWosApiConfig({ [field]: new Date().toISOString() }),
     [patchWosApiConfig]
   );
 
+  const handleStatsSynced = useCallback(async () => {
+    recordWosSyncTimestamp("lastStatsSyncedAt");
+    try {
+      const [hive, full] = await Promise.all([
+        fetchLiveHiveRows().catch(() => null),
+        fetchAllCombatStats().catch(() => null),
+      ]);
+      if (hive) setLiveHiveRows(hive);
+      if (full) {
+        combatLoadedRef.current = true;
+        setCombatStats(full);
+        captureWeeklySnapshot({ silent: true, overrideCombatStats: full });
+      }
+    } catch {
+      // non-fatal background refresh
+    }
+  }, [recordWosSyncTimestamp, captureWeeklySnapshot]);
+
   const applyWosSync = useCallback(
     async (plan) => {
       const { out, snapshot } = await runWosSyncApply(supabase, plan, { members, growth });
-      if (out.newMembers.length > 0) setMembers((prev) => [...prev, ...out.newMembers]);
+      let nextMembers = members;
+      let nextGrowth = growth;
+      if (out.newMembers.length > 0) nextMembers = [...nextMembers, ...out.newMembers];
       if (Object.keys(out.memberPatches).length > 0) {
-        setMembers((prev) => prev.map((m) => (out.memberPatches[m.id] ? { ...m, ...out.memberPatches[m.id] } : m)));
+        nextMembers = nextMembers.map((m) => (out.memberPatches[m.id] ? { ...m, ...out.memberPatches[m.id] } : m));
       }
       if (out.growthRows.length > 0) {
-        setGrowth((prev) => {
-          const map = {};
-          prev.forEach((g) => {
-            map[g.memberId] = g;
-          });
-          out.growthRows.forEach((g) => {
-            map[g.memberId] = g;
-          });
-          return Object.values(map);
+        const gMap = {};
+        nextGrowth.forEach((g) => {
+          gMap[g.memberId] = g;
         });
+        out.growthRows.forEach((g) => {
+          gMap[g.memberId] = g;
+        });
+        nextGrowth = Object.values(gMap);
       }
+      setMembers(nextMembers);
+      setGrowth(nextGrowth);
       const cfgPatch = { lastSyncedAt: new Date().toISOString() };
       if (plan.allianceInfo) cfgPatch.allianceInfo = plan.allianceInfo;
       patchWosApiConfig(cfgPatch);
-      fetchLiveHiveRows().then(setLiveHiveRows).catch(() => {});
+      Promise.all([
+        fetchLiveHiveRows().catch(() => null),
+        fetchAllCombatStats().catch(() => null),
+      ]).then(([hive, full]) => {
+        if (hive) setLiveHiveRows(hive);
+        if (full) {
+          combatLoadedRef.current = true;
+          setCombatStats(full);
+        }
+        captureWeeklySnapshot({
+          silent: true,
+          overrideMembers: nextMembers,
+          overrideGrowth: nextGrowth,
+          overrideCombatStats: full || combatStats,
+        });
+      });
       return { out, snapshot };
     },
-    [members, growth, patchWosApiConfig]
+    [members, growth, combatStats, patchWosApiConfig, captureWeeklySnapshot]
   );
 
   const undoWosSync = useCallback(async (snapshot) => {
@@ -1217,12 +1330,13 @@ export default function App() {
         customAssignments,
         bearMaps,
         bearProfiles,
+        growthSnapshots,
       });
       notify("Full JSON backup downloaded.", "ok");
     } catch (err) {
       notify(`Backup export failed: ${err.message}`, "error");
     }
-  }, [config, members, growth, events, participation, canyonAssignments, foundryAssignments, customAssignments, bearMaps, bearProfiles, notify]);
+  }, [config, members, growth, events, participation, canyonAssignments, foundryAssignments, customAssignments, bearMaps, bearProfiles, growthSnapshots, notify]);
 
   const importBackup = useCallback(
     async (file) => {
@@ -1285,6 +1399,7 @@ export default function App() {
   return (
     <ReliabilityContext.Provider value={reliability}>
       <LabyrinthContext.Provider value={labyrinthRanks}>
+        <CombatPowerContext.Provider value={combatPowerMap}>
         <div className="wsc">
           <Sidebar
             tab={tab}
@@ -1429,6 +1544,11 @@ export default function App() {
                   onOpenBearMap={() => setTab("bearmap")}
                   onOpenEvent={(ev) => setOpenEvent(ev)}
                   onInspectMember={(m) => setInspectMember(m)}
+                  combatStats={combatStats}
+                  combatStatsLoading={combatStatsLoading}
+                  growthSnapshots={growthSnapshots}
+                  onCaptureSnapshot={() => captureWeeklySnapshot({ silent: false })}
+                  capturingSnapshot={capturingSnapshot}
                 />
               )}
               {tab === "roster" && (
@@ -1577,7 +1697,7 @@ export default function App() {
               growth={growth}
               onApply={applyWosSync}
               onUndo={undoWosSync}
-              onStatsSynced={() => recordWosSyncTimestamp("lastStatsSyncedAt")}
+              onStatsSynced={handleStatsSynced}
               onExportBackup={exportBackup}
               onOpenSettings={() => {
                 setConfigSection("api");
@@ -1647,6 +1767,7 @@ export default function App() {
               growth={growth}
               events={events}
               participation={participation}
+              growthSnapshots={growthSnapshots}
               isGuest={isGuest}
               onClose={() => setInspectMember(null)}
               onEditRoster={(m) => setMemberModal(m)}
@@ -1667,6 +1788,7 @@ export default function App() {
 
           <ToastStack toasts={toasts} onDismiss={dismissToast} />
         </div>
+        </CombatPowerContext.Provider>
       </LabyrinthContext.Provider>
     </ReliabilityContext.Provider>
   );

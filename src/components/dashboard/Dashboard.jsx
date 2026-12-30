@@ -7,6 +7,8 @@ import { attendedEventIds, breakdownParts, isEventFinal } from "../../lib/reliab
 import { EmptyState, ReadinessGauge, TrendMark } from "../common/UI.jsx";
 
 const LiveHiveCard = lazy(() => import("./LiveHiveCard.jsx"));
+const RallyLeadCard = lazy(() => import("./RallyLeadCard.jsx"));
+const AllianceGrowthCard = lazy(() => import("./AllianceGrowthCard.jsx"));
 
 export function EndgameProgressChart({ members, growth }) {
   const byMember = useMemo(() => {
@@ -199,6 +201,11 @@ export function Dashboard({
   onOpenBearMap,
   onOpenEvent,
   onInspectMember,
+  combatStats = [],
+  combatStatsLoading = false,
+  growthSnapshots = [],
+  onCaptureSnapshot,
+  capturingSnapshot = false,
 }) {
   const activeMembers = members.filter((m) => m.status !== "left");
   const [view, setView] = useState("flagged");
@@ -477,6 +484,34 @@ export function Dashboard({
       <div style={{ marginTop: 14 }}>
         <T12SkillCard members={activeMembers} growth={growth} />
       </div>
+
+      {!isGuest && (
+        <div style={{ marginTop: 14 }}>
+          <Suspense fallback={null}>
+            <RallyLeadCard
+              members={members}
+              growth={growth}
+              combatStats={combatStats}
+              loading={combatStatsLoading}
+              onInspectMember={onInspectMember}
+            />
+          </Suspense>
+        </div>
+      )}
+
+      {!isGuest && (
+        <div style={{ marginTop: 14 }}>
+          <Suspense fallback={null}>
+            <AllianceGrowthCard
+              snapshots={growthSnapshots}
+              members={members}
+              onInspectMember={onInspectMember}
+              onCaptureSnapshot={onCaptureSnapshot}
+              capturing={capturingSnapshot}
+            />
+          </Suspense>
+        </div>
+      )}
 
       {!isGuest && (
       <div
