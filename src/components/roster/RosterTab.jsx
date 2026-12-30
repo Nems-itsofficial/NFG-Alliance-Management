@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { CheckSquare, Pencil, RotateCcw, Save, Search, StickyNote, Trash2, UserX, X } from "lucide-react";
+import { CheckSquare, Compass, Pencil, RotateCcw, Save, Search, StickyNote, Trash2, UserX, X } from "lucide-react";
 import { RANKS, RANKS_DESC, ROSTER_COLS } from "../../lib/constants.js";
 import {
   daysAgo,
@@ -544,15 +544,50 @@ export function RosterTab({ members, growth, lastActivityByMember, rankLabels, o
   );
 }
 
-export function LeaversTab({ members, retentionDays, onReactivate, onPurgeNow, onEdit }) {
+export function LeaversTab({
+  members,
+  retentionDays,
+  onReactivate,
+  onPurgeNow,
+  onEdit,
+  leaverDestinations = {},
+  homeState = "713",
+  homeTag = "NFG",
+  onCheckDestinations,
+  checkingDestinations = false,
+}) {
   const leavers = members
     .filter((m) => m.status === "left")
     .sort((a, b) => (b.leftDate || "").localeCompare(a.leftDate || ""));
+  const checkableCount = leavers.filter((m) => /^\d{4,15}$/.test(String(m.gameId || "").trim())).length;
 
   return (
     <div>
-      <div style={{ marginBottom: 10, fontSize: 12.5, color: "var(--steel-dim)" }}>
-        Auto-purges {retentionDays} days after leaving · configurable in Settings.
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: 10,
+          flexWrap: "wrap",
+          marginBottom: 10,
+        }}
+      >
+        <div style={{ fontSize: 12.5, color: "var(--steel-dim)" }}>
+          Auto-purges {retentionDays} days after leaving · configurable in Settings.
+        </div>
+        {onCheckDestinations && (
+          <button
+            type="button"
+            className="wsc-btn wsc-btn-sm"
+            disabled={checkingDestinations || checkableCount === 0}
+            onClick={onCheckDestinations}
+            title={`Look up where ${checkableCount} former member${checkableCount !== 1 ? "s" : ""} went via Whiteout Stats`}
+          >
+            <Compass size={13} />{" "}
+            {checkingDestinations ? "Checking…" : "Check Destinations"}
+          </button>
+        )}
       </div>
       <div className="wsc-card" style={{ padding: 0, overflow: "hidden" }}>
         {leavers.length === 0 ? (
@@ -569,6 +604,7 @@ export function LeaversTab({ members, retentionDays, onReactivate, onPurgeNow, o
                   <th>Game ID</th>
                   <th>Rank</th>
                   <th>Role</th>
+                  <th>Where they went</th>
                   <th>Time in alliance</th>
                   <th>Left on</th>
                   <th>Purges in</th>
@@ -579,6 +615,23 @@ export function LeaversTab({ members, retentionDays, onReactivate, onPurgeNow, o
                 {leavers.map((m) => {
                   const elapsed = daysAgo(m.leftDate);
                   const remaining = Math.max(0, retentionDays - elapsed);
+                  const gid = String(m.gameId || "").trim();
+                  const dest = gid ? leaverDestinations?.[gid] || null : null;
+                  const destState = dest?.state ? String(dest.state) : "";
+                  const destTag = dest?.allianceAbbr ? String(dest.allianceAbbr) : "";
+                  const isHomeState = !destState || destState === String(homeState);
+                  const isBackHome = Boolean(dest && isHomeState && destTag && destTag.toLowerCase() === String(homeTag).toLowerCase());
+                  const tip = dest
+                    ? [
+                        dest.allianceName ? `${dest.allianceName} [${destTag}]` : destTag ? `[${destTag}]` : "Unaligned",
+                        destState ? `State ${destState}` : null,
+                        dest.power ? `Power: ${fmtPower(dest.power)}` : null,
+                        dest.furnaceLevel ? `Furnace: ${dest.furnaceLevel}` : null,
+                        dest.checkedAt ? `Checked: ${fmtDate(dest.checkedAt.slice(0, 10))}` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")
+                    : "";
                   return (
                     <tr key={m.id}>
                       <td style={{ fontWeight: 600, cursor: "pointer" }} onClick={() => onEdit(m)}>
@@ -590,6 +643,48 @@ export function LeaversTab({ members, retentionDays, onReactivate, onPurgeNow, o
                       </td>
                       <td>
                         <RoleBadge label={m.customRole} />
+                      </td>
+                      <td title={tip || undefined}>
+                        {!dest ? (
+                          <span style={{ color: "var(--steel-dim)" }}>—</span>
+                        ) : (
+                          <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                            {isBackHome ? (
+                              <span
+                                className="wsc-pill"
+                                style={{ fontSize: 10.5, background: "rgba(52, 195, 143, 0.14)", color: "var(--success)", width: "fit-content" }}
+                              >
+                                Back in [{destTag}]
+                              </span>
+                            ) : !isHomeState ? (
+                              <span
+                                className="wsc-pill"
+                                style={{ fontSize: 10.5, background: "rgba(229, 169, 59, 0.15)", color: "var(--amber)", width: "fit-content" }}
+                              >
+                                State {destState} · {destTag ? `[${destTag}]` : "Unaligned"}
+                              </span>
+                            ) : destTag ? (
+                              <span
+                                className="wsc-pill"
+                                style={{ fontSize: 10.5, background: "var(--accent-soft)", color: "var(--frost)", width: "fit-content" }}
+                              >
+                                [{destTag}] · State {destState || homeState}
+                              </span>
+                            ) : (
+                              <span
+                                className="wsc-pill"
+                                style={{ fontSize: 10.5, background: "var(--panel-2)", color: "var(--steel-dim)", width: "fit-content" }}
+                              >
+                                Unaligned · State {destState || homeState}
+                              </span>
+                            )}
+                            {dest.currentName && dest.currentName !== m.name && (
+                              <span style={{ fontSize: 10.5, color: "var(--steel-dim)" }}>
+                                Now: {dest.currentName}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </td>
                       <td style={{ fontFamily: "var(--font-mono)" }}>
                         <TenureLabel joinDate={effectiveJoinDate(m)} endDate={m.leftDate} />

@@ -958,15 +958,26 @@ describe("whiteout stats api helpers, failsafes & live hive sync", () => {
 
     expect(
       computeCombatPower({
+        hero_power: { value: 1000 },
         hero_gear_power: { value: 100 },
+        hero_total_power: { value: 1100 },
         chief_gear_power: { value: 200 },
         chief_charm_power: { value: 300 },
         research_power: { value: 400 },
         pet_power: { value: 500 },
         expert_power: { value: 600 },
+        building_power: { value: 700 },
         troop_power: { value: 99999 },
       })
-    ).toBe(2100);
+    ).toBe(3800);
+    // Falls back to hero_total_power when hero_power & hero_gear_power are absent
+    expect(
+      computeCombatPower({
+        hero_total_power: { value: 900 },
+        building_power: { value: 100 },
+        troop_power: { value: 50000 },
+      })
+    ).toBe(1000);
   });
 
   it("preserves manual T12 skills and existing troops when API troops list is empty", () => {
@@ -1192,12 +1203,14 @@ describe("wosGear mappers, 100→200 hero gear tiers & weekly growth snapshots",
         memberId: "m1",
         kills: 500_000_000,
         powerStats: {
+          hero_power: { value: 200_000_000 },
           hero_gear_power: { value: 40_000_000 },
           chief_gear_power: { value: 20_000_000 },
           chief_charm_power: { value: 25_000_000 },
           research_power: { value: 110_000_000 },
           pet_power: { value: 30_000_000 },
           expert_power: { value: 45_000_000 },
+          building_power: { value: 12_000_000 },
           troop_power: { value: 1_000_000_000 },
         },
         heroes: [{ name: "Elif", gear: [{ red: true, enhancement_level: 200 }] }],
@@ -1207,7 +1220,7 @@ describe("wosGear mappers, 100→200 hero gear tiers & weekly growth snapshots",
     const wk1 = buildWeeklySnapshotRow({ members, growth, combatStats, date: "2026-12-28T10:00:00Z" });
     expect(wk1.weekKey).toBe("2026-12-28");
     expect(wk1.memberCount).toBe(1);
-    expect(wk1.totalCombatPower).toBe(270_000_000);
+    expect(wk1.totalCombatPower).toBe(482_000_000);
     expect(wk1.fc10Count).toBe(1);
     expect(wk1.t12Count).toBe(1);
     expect(wk1.memberMetrics.m1.g200).toBe(1);
@@ -1215,7 +1228,7 @@ describe("wosGear mappers, 100→200 hero gear tiers & weekly growth snapshots",
     const wk2 = {
       weekKey: "2027-01-04",
       memberMetrics: {
-        m1: { p: 1_450_000_000, cp: 295_000_000, k: 550_000_000, f: 1, t12: 1, g200: 2 },
+        m1: { p: 1_450_000_000, cp: 507_000_000, k: 550_000_000, f: 1, t12: 1, g200: 2 },
       },
     };
     const delta = computeMemberGrowthDelta("m1", [wk1, wk2]);

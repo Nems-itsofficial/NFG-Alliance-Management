@@ -198,6 +198,54 @@ Deno.serve(async (req: Request) => {
       );
     }
 
+    if (action === "players_batch") {
+      const rawIds = Array.isArray(body?.chiefIds) ? body.chiefIds : [];
+      const ids = [...new Set(rawIds.map((x: unknown) => String(x ?? "").trim()).filter((s: string) => /^\d{4,15}$/.test(s)))].slice(0, 50);
+      if (ids.length === 0) {
+        return jsonResponse({ error: "Provide 1–50 numeric chief IDs." }, 400);
+      }
+      const r = await fetchWosJson(`${WOS_BASE}/players?ids=${ids.join(",")}&include=base&wait=15`, apiKey, 35000);
+      if (!r.ok) return jsonResponse({ error: r.error, _rateLimit: r.rateLimit }, r.status);
+      const payload = r.data as Record<string, unknown>;
+      const players = Array.isArray(payload.players)
+        ? payload.players
+        : Array.isArray(payload.results)
+          ? payload.results
+          : [];
+      return jsonResponse({ ok: true, players, _rateLimit: r.rateLimit }, 200);
+    }
+
+    if (action === "event_scores_list") {
+      if (!/^\d{1,5}$/.test(rawState)) {
+        return jsonResponse({ error: "State ID must be a numeric ID (e.g. 713)." }, 400);
+      }
+      const r = await fetchWosJson(`${WOS_BASE}/states/${rawState}/event-scores`, apiKey, 20000);
+      if (!r.ok) return jsonResponse({ error: r.error, _rateLimit: r.rateLimit }, r.status);
+      return jsonResponse({ ...r.data, _rateLimit: r.rateLimit }, 200);
+    }
+
+    if (action === "event_scores_detail") {
+      const ALLOWED_SLUGS = ["officer_project", "armament_competition", "brothers_in_arms", "king_of_icefield"];
+      const slug = String(body?.slug ?? "").trim().toLowerCase();
+      const dateKey = String(body?.dateKey ?? "").trim();
+      const aid = String(body?.aid ?? "").trim();
+      if (!ALLOWED_SLUGS.includes(slug)) {
+        return jsonResponse({ error: "Unsupported event slug." }, 400);
+      }
+      if (!/^\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
+        return jsonResponse({ error: "Invalid event dateKey format." }, 400);
+      }
+      if (!/^\d{1,5}$/.test(rawState)) {
+        return jsonResponse({ error: "State ID must be a numeric ID (e.g. 713)." }, 400);
+      }
+      const url = /^\d{1,12}$/.test(aid)
+        ? `${WOS_BASE}/alliances/${aid}/event-scores/${slug}/${dateKey}`
+        : `${WOS_BASE}/states/${rawState}/event-scores/${slug}/${dateKey}`;
+      const r = await fetchWosJson(url, apiKey, 25000);
+      if (!r.ok) return jsonResponse({ error: r.error, _rateLimit: r.rateLimit }, r.status);
+      return jsonResponse({ ...r.data, _rateLimit: r.rateLimit }, 200);
+    }
+
     return jsonResponse({ error: `Unsupported action: ${action}` }, 400);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

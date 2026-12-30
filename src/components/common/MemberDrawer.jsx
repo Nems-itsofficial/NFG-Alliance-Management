@@ -120,25 +120,28 @@ export function MemberDrawer({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [member, onClose]);
 
+  const growthDelta = useMemo(
+    () => (isGuest ? null : computeMemberGrowthDelta(member?.id, growthSnapshots)),
+    [isGuest, member?.id, growthSnapshots]
+  );
+
   if (!member) return null;
 
   const effJoin = effectiveJoinDate(member);
   const ps = combat?.powerStats || {};
   const combatPowerTotal = computeCombatPower(ps);
-  const growthDelta = useMemo(
-    () => (isGuest ? null : computeMemberGrowthDelta(member?.id, growthSnapshots)),
-    [isGuest, member?.id, growthSnapshots]
-  );
   const nowSec = Math.floor(Date.now() / 1000);
   const isShielded = Boolean(combat?.shieldEndtime && combat.shieldEndtime > nowSec);
   const isBurning = Boolean(combat?.burnEndtime && combat.burnEndtime > nowSec);
   const statTiles = [
+    { key: "hero_power", label: "Heroes" },
     { key: "hero_gear_power", label: "Hero Gear" },
     { key: "chief_gear_power", label: "Chief Gear" },
     { key: "chief_charm_power", label: "Charms" },
     { key: "research_power", label: "Research" },
     { key: "pet_power", label: "Pet" },
     { key: "expert_power", label: "Expert" },
+    { key: "building_power", label: "Buildings" },
   ];
   const hasAnyStat = statTiles.some((st) => (ps[st.key]?.value ?? ps[st.key]) > 0);
   const heroes = Array.isArray(combat?.heroes) ? combat.heroes : [];
@@ -345,8 +348,11 @@ export function MemberDrawer({
               <div className="wsc-class-title" style={{ margin: 0 }}>Combat Power, Heroes &amp; Gear</div>
             </div>
             {combatPowerTotal > 0 && (
-              <span style={{ fontSize: 11.5, fontFamily: "var(--font-mono)", color: "var(--frost)", fontWeight: 700 }}>
-                {fmtPower(combatPowerTotal)} true
+              <span
+                style={{ fontSize: 11.5, fontFamily: "var(--font-mono)", color: "var(--frost)", fontWeight: 700 }}
+                title="Power without troops (matches Whiteout Stats 1:1)"
+              >
+                {fmtPower(combatPowerTotal)} no troops
               </span>
             )}
           </div>
@@ -364,7 +370,7 @@ export function MemberDrawer({
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               {hasAnyStat && (
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(92px, 1fr))", gap: 6 }}>
                   {statTiles.map((st) => {
                     const raw = ps[st.key];
                     const val = raw?.value ?? (typeof raw === "number" ? raw : null);

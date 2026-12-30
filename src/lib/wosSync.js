@@ -59,7 +59,9 @@ export function decodeWosTroops(troopsArr, existingClasses = {}) {
 }
 
 /**
- * Computes "True Combat Power" (excludes inflated troop count & building power).
+ * Computes "Power without troops" (1:1 with Whiteout Stats).
+ * Uses (hero_power + hero_gear_power) || hero_total_power so hero_total_power is never double-counted,
+ * plus chief gear, charms, research, pet, expert, and building power. Explicitly excludes troop_power.
  */
 export function computeCombatPower(powerStats) {
   if (!powerStats || typeof powerStats !== "object") return 0;
@@ -68,13 +70,15 @@ export function computeCombatPower(powerStats) {
     const n = Number(v);
     return Number.isFinite(n) && n > 0 ? n : 0;
   };
+  const heroesAndGear = val("hero_power") + val("hero_gear_power") || val("hero_total_power");
   return (
-    val("hero_gear_power") +
+    heroesAndGear +
     val("chief_gear_power") +
     val("chief_charm_power") +
     val("research_power") +
     val("pet_power") +
-    val("expert_power")
+    val("expert_power") +
+    val("building_power")
   );
 }
 

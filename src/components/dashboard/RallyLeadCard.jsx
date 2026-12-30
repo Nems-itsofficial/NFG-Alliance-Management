@@ -15,15 +15,17 @@ function statVal(ps, key) {
 function combatTooltip(ps, total) {
   if (!total) return "Run Combat Power sync in Game Sync to populate.";
   const parts = [
+    ["Heroes", statVal(ps, "hero_power")],
     ["Hero Gear", statVal(ps, "hero_gear_power")],
     ["Chief Gear", statVal(ps, "chief_gear_power")],
     ["Charms", statVal(ps, "chief_charm_power")],
     ["Research", statVal(ps, "research_power")],
     ["Pet", statVal(ps, "pet_power")],
     ["Expert", statVal(ps, "expert_power")],
+    ["Buildings", statVal(ps, "building_power")],
   ].filter(([, v]) => v > 0);
   return [
-    `True Combat Power: ${fmtNum(total)}`,
+    `Power without troops: ${fmtNum(total)}`,
     ...parts.map(([lbl, v]) => `${lbl}: ${fmtPower(v)}`),
   ].join("\n");
 }
@@ -179,7 +181,7 @@ export default function RallyLeadCard({
                 <tr>
                   <th style={{ width: 32 }}>#</th>
                   <th>Chief</th>
-                  <th title="Hero Gear + Chief Gear + Charms + Research + Pet + Expert (excludes troop count & buildings)">
+                  <th title="Power without troops (Heroes + Gear + Charms + Research + Pet + Expert + Buildings)">
                     True Combat
                   </th>
                   <th>Lab</th>

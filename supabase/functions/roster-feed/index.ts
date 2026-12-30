@@ -89,13 +89,17 @@ function statValue(ps: Record<string, unknown> | null | undefined, key: string):
 }
 
 function computeCombatPower(ps: Record<string, unknown> | null | undefined): number {
+  const heroesAndGear =
+    statValue(ps, "hero_power") + statValue(ps, "hero_gear_power") ||
+    statValue(ps, "hero_total_power");
   return Math.round(
-    statValue(ps, "hero_gear_power") +
+    heroesAndGear +
       statValue(ps, "chief_gear_power") +
       statValue(ps, "chief_charm_power") +
       statValue(ps, "research_power") +
       statValue(ps, "pet_power") +
-      statValue(ps, "expert_power")
+      statValue(ps, "expert_power") +
+      statValue(ps, "building_power")
   );
 }
 

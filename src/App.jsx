@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Download, LogIn, LogOut, Moon, Plus, Search, Settings, Snowflake, Sun, Upload, Zap } from "lucide-react";
+import { Download, LogIn, LogOut, Moon, Plus, Search, Settings, Snowflake, Sun, Trophy, Upload, Zap } from "lucide-react";
 import { supabase } from "./supabaseClient.js";
 import Login from "./Login.jsx";
 import "./styles/theme.css";
@@ -9,7 +9,7 @@ import { daysAgo, detectLegion, fmtDate, planTypeOf, todayStr, uid } from "./lib
 import { computeReliability } from "./lib/reliability.js";
 import { allSeatedMemberIds, carryOverFoundryMeta } from "./lib/seats.js";
 import { computeLabyrinthRanks } from "./lib/trackerParser.js";
-import { computeCombatPower } from "./lib/wosSync.js";
+import { computeCombatPower, decodeFurnaceLevel, invokeWosSync } from "./lib/wosSync.js";
 import { buildWeeklySnapshotRow } from "./lib/wosGear.js";
 import {
   bearMapToRow,
@@ -66,6 +66,7 @@ import { AssignmentsTab } from "./components/assignments/AssignmentsTab.jsx";
 import { ConfigModal } from "./components/settings/ConfigModal.jsx";
 
 const BearMapTab = lazy(() => import("./components/bearmap/BearMapTab.jsx"));
+const EventScoresModal = lazy(() => import("./components/events/EventScoresModal.jsx"));
 
 export default function App() {
   const [session, setSession] = useState(undefined); // undefined = checking, null = signed out
@@ -124,6 +125,8 @@ export default function App() {
   const [openPlanRequest, setOpenPlanRequest] = useState(null);
   const [showImport, setShowImport] = useState(false);
   const [showWosSync, setShowWosSync] = useState(false);
+  const [showEventScores, setShowEventScores] = useState(false);
+  const [checkingLeavers, setCheckingLeavers] = useState(false);
   const [growthPreset, setGrowthPreset] = useState(null);
   const [inspectMember, setInspectMember] = useState(null);
   const [showQuickSearch, setShowQuickSearch] = useState(false);
@@ -1124,6 +1127,54 @@ export default function App() {
     [patchWosApiConfig]
   );
 
+  const checkLeaverDestinations = useCallback(async () => {
+    const ids = [
+      ...new Set(
+        members
+          .filter((m) => m.status === "left")
+          .map((m) => String(m.gameId || "").trim())
+          .filter((s) => /^\d{4,15}$/.test(s))
+      ),
+    ];
+    if (ids.length === 0) {
+      notify("No former members with numeric Game IDs to check.", "info");
+      return;
+    }
+    setCheckingLeavers(true);
+    try {
+      const nextMap = { ...(config.wosApiConfig?.leaverDestinations || {}) };
+      const nowIso = new Date().toISOString();
+      let foundCount = 0;
+      for (let i = 0; i < ids.length; i += 50) {
+        const chunk = ids.slice(i, i + 50);
+        const res = await invokeWosSync({ action: "players_batch", chiefIds: chunk });
+        const list = Array.isArray(res?.players) ? res.players : [];
+        for (const item of list) {
+          const p = item?.player && typeof item.player === "object" ? item.player : item;
+          const cid = String(p?.chief_id ?? p?.fid ?? item?.chief_id ?? "").trim();
+          if (!cid) continue;
+          const al = p?.alliance && typeof p.alliance === "object" ? p.alliance : {};
+          nextMap[cid] = {
+            currentName: String(p?.nick_name ?? p?.name ?? "").trim(),
+            state: p?.kid ?? p?.state ?? null,
+            allianceAbbr: String(al.abbr ?? p?.alliance_abbr ?? "").trim(),
+            allianceName: String(al.name ?? p?.alliance_name ?? "").trim(),
+            power: Number.isFinite(Number(p?.power)) ? Math.round(Number(p.power)) : null,
+            furnaceLevel: decodeFurnaceLevel(p?.furnace_level),
+            checkedAt: nowIso,
+          };
+          foundCount += 1;
+        }
+      }
+      await patchWosApiConfig({ leaverDestinations: nextMap, leaverDestinationsCheckedAt: nowIso });
+      notify(`Checked ${foundCount} former member${foundCount !== 1 ? "s" : ""}.`, "ok");
+    } catch (err) {
+      notify(`Destination check failed: ${err?.message || "unknown error"}`, "error");
+    } finally {
+      setCheckingLeavers(false);
+    }
+  }, [members, config.wosApiConfig, patchWosApiConfig, notify]);
+
   const handleStatsSynced = useCallback(async () => {
     recordWosSyncTimestamp("lastStatsSyncedAt");
     try {
@@ -1498,9 +1549,18 @@ export default function App() {
                   </>
                 )}
                 {!isGuest && tab === "events" && (
-                  <button className="wsc-btn wsc-btn-primary" onClick={() => setShowAddEvent(true)}>
-                    <Plus size={14} /> Add event
-                  </button>
+                  <>
+                    <button
+                      className="wsc-btn"
+                      onClick={() => setShowEventScores(true)}
+                      title="View NFG Top-100 Event Leaderboards (Officer Project, Armament, BiA, KoI)"
+                    >
+                      <Trophy size={13} /> Event Scores
+                    </button>
+                    <button className="wsc-btn wsc-btn-primary" onClick={() => setShowAddEvent(true)}>
+                      <Plus size={14} /> Add event
+                    </button>
+                  </>
                 )}
                 <div className="wsc-mobile-only">
                   <button
@@ -1590,6 +1650,11 @@ export default function App() {
                   onReactivate={reactivateMember}
                   onPurgeNow={deleteMember}
                   onEdit={(m) => setMemberModal(m)}
+                  leaverDestinations={config.wosApiConfig?.leaverDestinations || {}}
+                  homeState={String(config.wosApiConfig?.stateId || "713")}
+                  homeTag={String(config.wosApiConfig?.allianceTag || "NFG")}
+                  onCheckDestinations={checkLeaverDestinations}
+                  checkingDestinations={checkingLeavers}
                 />
               )}
               {tab === "growth" && (
@@ -1727,6 +1792,17 @@ export default function App() {
               onClose={() => setShowWosSync(false)}
               notify={notify}
             />
+          )}
+          {!isGuest && showEventScores && (
+            <Suspense fallback={null}>
+              <EventScoresModal
+                config={config}
+                members={members}
+                onSendDiscord={setDiscordPushPayload}
+                onClose={() => setShowEventScores(false)}
+                notify={notify}
+              />
+            </Suspense>
           )}
           {!isGuest && showImport && (
             <TrackerImportModal
