@@ -1551,6 +1551,8 @@ html[data-theme="day"] {
     padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px));
     z-index: 40;
     justify-content: space-around;
+    overflow-x: auto;
+    gap: 2px;
   }
   .wsc-bottomnav-btn {
     display: flex;
@@ -1566,8 +1568,8 @@ html[data-theme="day"] {
     padding: 5px 2px;
     cursor: pointer;
     position: relative;
-    flex: 1;
-    min-width: 0;
+    flex: 1 0 auto;
+    min-width: 44px;
     border-radius: 8px;
   }
   .wsc-bottomnav-btn.active {

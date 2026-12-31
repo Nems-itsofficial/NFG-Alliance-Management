@@ -122,6 +122,34 @@ export function exportRosterCsv({ config = {}, members = [], growth = [], combat
   return { count };
 }
 
+export function exportExtrasCsv({ config = {} } = {}) {
+  const apiCfg = config?.wosApiConfig || {};
+  const stateId = String(apiCfg.stateId || "713").trim();
+  const externalPlayers = Array.isArray(apiCfg.externalRoster) ? apiCfg.externalRoster : [];
+  const { csv, count } = buildRosterCsv({
+    members: [],
+    growth: [],
+    combatPowerMap: {},
+    stateId,
+    externalPlayers,
+  });
+  const slug = String(config?.allianceName || "alliance")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "") || "alliance";
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${slug}-bot-extras-${todayStr()}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  return { count };
+}
+
 export async function importBackupJson(file, fallbackConfig) {
   const text = await file.text();
   const data = JSON.parse(text);

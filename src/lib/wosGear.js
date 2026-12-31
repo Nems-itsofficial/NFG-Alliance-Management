@@ -443,6 +443,81 @@ export function parseExternalPlayerInput(rawText, defaultState = "713") {
 }
 
 /**
+ * Merges incoming extra bot player entries into an existing externalRoster array,
+ * deduplicating by trimmed numeric Game ID and preserving existing fields when omitted.
+ */
+export function mergeExternalRoster(
+  existingList = [],
+  incomingList = [],
+  { activeGameIds = null, defaultState = "713", nowIso = new Date().toISOString() } = {}
+) {
+  const cleanDefaultState = String(defaultState || "713").trim() || "713";
+  const map = new Map();
+  for (const raw of Array.isArray(existingList) ? existingList : []) {
+    const gid = String(raw?.gameId ?? "").trim();
+    if (!gid) continue;
+    map.set(gid, { ...raw, gameId: gid });
+  }
+
+  let added = 0;
+  let updated = 0;
+  const skippedActive = [];
+
+  for (const raw of Array.isArray(incomingList) ? incomingList : []) {
+    const gid = String(raw?.gameId ?? "").trim();
+    if (!/^\d{4,15}$/.test(gid)) continue;
+    if (activeGameIds && activeGameIds.has(gid)) {
+      skippedActive.push(gid);
+      continue;
+    }
+    const prev = map.get(gid) || null;
+    const hasFreshLookup = Boolean(
+      raw?.allianceAbbr !== undefined ||
+      raw?.allianceName !== undefined ||
+      (raw?.state !== undefined && raw?.state !== null && String(raw.state).trim() !== "") ||
+      raw?.furnaceLevel ||
+      raw?.power
+    );
+    const nextPower =
+      raw?.power !== undefined && raw?.power !== null && Number.isFinite(Number(raw.power)) && Number(raw.power) > 0
+        ? Math.round(Number(raw.power))
+        : Number.isFinite(Number(prev?.power)) && Number(prev?.power) > 0
+          ? Math.round(Number(prev.power))
+          : 0;
+    const nextState =
+      raw?.state !== undefined && raw?.state !== null && String(raw.state).trim() !== ""
+        ? String(raw.state).trim()
+        : prev?.state !== undefined && prev?.state !== null && String(prev.state).trim() !== ""
+          ? String(prev.state).trim()
+          : cleanDefaultState;
+
+    const next = {
+      gameId: gid,
+      name: String(raw?.name ?? "").trim() || String(prev?.name ?? "").trim() || "",
+      state: nextState,
+      allianceAbbr:
+        raw?.allianceAbbr !== undefined
+          ? String(raw.allianceAbbr ?? "").trim()
+          : String(prev?.allianceAbbr ?? "").trim(),
+      allianceName:
+        raw?.allianceName !== undefined
+          ? String(raw.allianceName ?? "").trim()
+          : String(prev?.allianceName ?? "").trim(),
+      furnaceLevel: String(raw?.furnaceLevel ?? "").trim() || String(prev?.furnaceLevel ?? "").trim() || "",
+      power: nextPower,
+      note: raw?.note !== undefined ? String(raw.note ?? "") : String(prev?.note ?? ""),
+      addedAt: prev?.addedAt || raw?.addedAt || nowIso,
+      updatedAt: hasFreshLookup ? (raw?.updatedAt || nowIso) : (prev?.updatedAt || raw?.updatedAt || nowIso),
+    };
+    if (prev) updated += 1;
+    else added += 1;
+    map.set(gid, next);
+  }
+
+  return { list: [...map.values()], added, updated, skippedActive };
+}
+
+/**
  * Builds an RFC-4180 UTF-8 CSV of active members with non-empty Game IDs.
  * Optionally appends deduplicated non-alliance externalPlayers (skipping IDs already in active members).
  * Columns: ID,Name,FC Level,State,Power,Combat Power

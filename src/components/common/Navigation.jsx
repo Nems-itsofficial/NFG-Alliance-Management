@@ -12,11 +12,12 @@ import {
   Snowflake,
   Sun,
   TrendingUp,
+  UserPlus,
   UserX,
   Users,
 } from "lucide-react";
 
-export function BottomNav({ tab, setTab, leaverCount, isGuest = false }) {
+export function BottomNav({ tab, setTab, leaverCount, extrasCount = 0, isGuest = false }) {
   const items = [
     { id: "dashboard", label: "Home", icon: LayoutDashboard },
     { id: "roster", label: "Roster", icon: Users },
@@ -25,6 +26,7 @@ export function BottomNav({ tab, setTab, leaverCount, isGuest = false }) {
     ...(!isGuest ? [{ id: "assignments", label: "Plans", icon: ClipboardList }] : []),
     { id: "bearmap", label: "Bear", icon: MapIcon },
     ...(!isGuest ? [{ id: "leavers", label: "Leavers", icon: UserX, count: leaverCount }] : []),
+    ...(!isGuest ? [{ id: "extras", label: "Extras", icon: UserPlus, count: extrasCount }] : []),
   ];
   return (
     <div className="wsc-bottomnav">
@@ -49,6 +51,7 @@ export function Sidebar({
   allianceName,
   leaderName,
   leaverCount,
+  extrasCount = 0,
   collapsed,
   onToggleCollapse,
   theme = "dark",
@@ -68,6 +71,7 @@ export function Sidebar({
     ...(!isGuest ? [{ id: "assignments", label: "Battle Plans", icon: ClipboardList }] : []),
     { id: "bearmap", label: "Bear Map", icon: MapIcon },
     ...(!isGuest ? [{ id: "leavers", label: "Leavers", icon: UserX, count: leaverCount }] : []),
+    ...(!isGuest ? [{ id: "extras", label: "Bot Extras", icon: UserPlus, count: extrasCount }] : []),
   ];
 
   const renderBtn = (it) => (

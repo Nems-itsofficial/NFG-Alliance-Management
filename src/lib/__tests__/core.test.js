@@ -39,6 +39,7 @@ import {
   formatChiefGearTier,
   getHeroGearStyle,
   getWeekKey,
+  mergeExternalRoster,
   parseExternalPlayerInput,
   summarizeHeroGear,
   wosChiefGearSlot,
@@ -1292,6 +1293,90 @@ describe("wosGear mappers, 100→200 hero gear tiers & weekly growth snapshots",
       "ID,Name,FC Level,State,Power,Combat Power",
       "11111,Alice,FC 10,713,1000000000,300000000",
       "87654321,My Farm,FC 8,719,400000000,0",
+    ]);
+  });
+
+  it("merges Bot Extras preserving existing metadata, skipping active roster IDs, and supports standalone Extras CSV", () => {
+    const existing = [
+      {
+        gameId: "87654321",
+        name: "OldFarm",
+        state: "713",
+        allianceAbbr: "ABC",
+        allianceName: "Allies",
+        furnaceLevel: "FC8",
+        power: 350_000_000,
+        note: "keep note",
+        addedAt: "2026-12-01T00:00:00Z",
+        updatedAt: "2026-12-01T00:00:00Z",
+      },
+    ];
+    const incoming = [
+      {
+        gameId: "11111",
+        name: "ActiveGuy",
+        state: "713",
+        allianceAbbr: "NFG",
+      },
+      {
+        gameId: "87654321",
+        name: "NewFarm",
+        state: "720",
+        allianceAbbr: "XYZ",
+        allianceName: "Other",
+      },
+      {
+        gameId: "99991111",
+        name: "Friend713",
+        state: "713",
+        allianceAbbr: "HEL",
+        allianceName: "Helpers",
+        furnaceLevel: "FC9",
+        power: 500_000_000,
+      },
+    ];
+    const merged = mergeExternalRoster(existing, incoming, {
+      activeGameIds: new Set(["11111"]),
+      defaultState: "713",
+      nowIso: "2026-12-31T14:00:00Z",
+    });
+    expect(merged.added).toBe(1);
+    expect(merged.updated).toBe(1);
+    expect(merged.skippedActive).toEqual(["11111"]);
+    expect(merged.list).toHaveLength(2);
+    expect(merged.list[0]).toMatchObject({
+      gameId: "87654321",
+      name: "NewFarm",
+      state: "720",
+      allianceAbbr: "XYZ",
+      allianceName: "Other",
+      furnaceLevel: "FC8",
+      power: 350_000_000,
+      note: "keep note",
+      addedAt: "2026-12-01T00:00:00Z",
+      updatedAt: "2026-12-31T14:00:00Z",
+    });
+    expect(merged.list[1]).toMatchObject({
+      gameId: "99991111",
+      name: "Friend713",
+      state: "713",
+      allianceAbbr: "HEL",
+      allianceName: "Helpers",
+      addedAt: "2026-12-31T14:00:00Z",
+    });
+
+    const { csv, count } = buildRosterCsv({
+      members: [],
+      growth: [],
+      combatPowerMap: {},
+      stateId: "713",
+      externalPlayers: merged.list,
+    });
+    expect(count).toBe(2);
+    expect(csv.trim().split("\r\n")).toEqual([
+      "ID,Name,FC Level,State,Power,Combat Power",
+      "99991111,Friend713,FC 9,713,500000000,0",
+      "87654321,NewFarm,FC 8,720,350000000,0",
     ]);
   });
 });

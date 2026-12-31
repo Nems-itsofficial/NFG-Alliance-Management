@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { CheckSquare, Compass, Pencil, RotateCcw, Save, Search, StickyNote, Trash2, UserX, X } from "lucide-react";
+import { CheckSquare, Compass, Copy, Pencil, RotateCcw, Save, Search, StickyNote, Trash2, UserPlus, UserX, X } from "lucide-react";
 import { RANKS, RANKS_DESC, ROSTER_COLS } from "../../lib/constants.js";
 import {
   daysAgo,
@@ -556,11 +556,17 @@ export function LeaversTab({
   homeTag = "NFG",
   onCheckDestinations,
   checkingDestinations = false,
+  externalGameIds = null,
+  onAddToExtras,
+  onCopyLeaverIds,
 }) {
   const leavers = members
     .filter((m) => m.status === "left")
     .sort((a, b) => (b.leftDate || "").localeCompare(a.leftDate || ""));
-  const checkableCount = leavers.filter((m) => /^\d{4,15}$/.test(String(m.gameId || "").trim())).length;
+  const leaverIds = leavers
+    .map((m) => String(m.gameId || "").trim())
+    .filter((s) => /^\d{4,15}$/.test(s));
+  const checkableCount = leaverIds.length;
 
   return (
     <div>
@@ -577,23 +583,36 @@ export function LeaversTab({
         <div style={{ fontSize: 12.5, color: "var(--steel-dim)" }}>
           Auto-purges {retentionDays} days after leaving · configurable in Settings.
         </div>
-        {onCheckDestinations && (
-          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+        {(onCheckDestinations || onCopyLeaverIds) && (
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             {leaverDestinationsCheckedAt && (
               <span style={{ fontSize: 11.5, color: "var(--steel-dim)", fontFamily: "var(--font-mono)" }}>
                 Checked {fmtDate(leaverDestinationsCheckedAt.slice(0, 10))}
               </span>
             )}
-            <button
-              type="button"
-              className="wsc-btn wsc-btn-sm"
-              disabled={checkingDestinations || checkableCount === 0}
-              onClick={onCheckDestinations}
-              title={`Look up where ${checkableCount} former member${checkableCount !== 1 ? "s" : ""} went via Whiteout Stats`}
-            >
-              <Compass size={13} />{" "}
-              {checkingDestinations ? "Checking…" : "Check Destinations"}
-            </button>
+            {onCopyLeaverIds && (
+              <button
+                type="button"
+                className="wsc-btn wsc-btn-sm"
+                disabled={checkableCount === 0}
+                onClick={() => onCopyLeaverIds(leaverIds)}
+                title="Copy all former members' Game IDs to paste into the Discord bot's Remove Members menu"
+              >
+                <Copy size={13} /> Copy IDs ({checkableCount})
+              </button>
+            )}
+            {onCheckDestinations && (
+              <button
+                type="button"
+                className="wsc-btn wsc-btn-sm"
+                disabled={checkingDestinations || checkableCount === 0}
+                onClick={onCheckDestinations}
+                title={`Look up where ${checkableCount} former member${checkableCount !== 1 ? "s" : ""} went via Whiteout Stats`}
+              >
+                <Compass size={13} />{" "}
+                {checkingDestinations ? "Checking…" : "Check Destinations"}
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -707,7 +726,31 @@ export function LeaversTab({
                         {remaining} days
                       </td>
                       <td style={{ textAlign: "right" }}>
-                        <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
+                        <div style={{ display: "flex", gap: 6, justifyContent: "flex-end", alignItems: "center", flexWrap: "wrap" }}>
+                          {/^\d{4,15}$/.test(gid) &&
+                            (externalGameIds?.has(gid) ? (
+                              <span
+                                className="wsc-pill"
+                                style={{
+                                  fontSize: 11,
+                                  background: "var(--accent-soft)",
+                                  color: "var(--frost)",
+                                }}
+                              >
+                                In Extras
+                              </span>
+                            ) : (
+                              onAddToExtras && (
+                                <button
+                                  type="button"
+                                  className="wsc-btn wsc-btn-sm"
+                                  onClick={() => onAddToExtras(m, dest)}
+                                  title="Opt-in: keep this player in Bot Extras for Discord bot gift codes"
+                                >
+                                  <UserPlus size={12} /> Extras
+                                </button>
+                              )
+                            ))}
                           <button className="wsc-btn wsc-btn-sm" onClick={() => onReactivate(m)}>
                             <RotateCcw size={12} /> Reactivate
                           </button>

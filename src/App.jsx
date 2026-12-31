@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Download, LogIn, LogOut, Moon, Plus, Search, Settings, Snowflake, Sun, Trophy, Upload, UserPlus, Zap } from "lucide-react";
+import { Download, LogIn, LogOut, Moon, Plus, Search, Settings, Snowflake, Sun, Trophy, Upload, Zap } from "lucide-react";
 import { supabase } from "./supabaseClient.js";
 import Login from "./Login.jsx";
 import "./styles/theme.css";
@@ -10,7 +10,7 @@ import { computeReliability } from "./lib/reliability.js";
 import { allSeatedMemberIds, carryOverFoundryMeta } from "./lib/seats.js";
 import { computeLabyrinthRanks } from "./lib/trackerParser.js";
 import { computeCombatPower, decodeFurnaceLevel, invokeWosSync } from "./lib/wosSync.js";
-import { buildWeeklySnapshotRow } from "./lib/wosGear.js";
+import { buildWeeklySnapshotRow, mergeExternalRoster } from "./lib/wosGear.js";
 import {
   bearMapToRow,
   bearProfileToRow,
@@ -49,7 +49,7 @@ import {
   exportFullExcel,
   exportSummaryExcel,
 } from "./lib/excelExports.js";
-import { exportBackupJson, exportRosterCsv, importBackupJson } from "./lib/backup.js";
+import { exportBackupJson, exportExtrasCsv, exportRosterCsv, importBackupJson } from "./lib/backup.js";
 import { exportCanyonPng, exportFoundryPng } from "./lib/pngExports.js";
 
 import { BottomNav, Sidebar } from "./components/common/Navigation.jsx";
@@ -67,7 +67,7 @@ import { ConfigModal } from "./components/settings/ConfigModal.jsx";
 
 const BearMapTab = lazy(() => import("./components/bearmap/BearMapTab.jsx"));
 const EventScoresModal = lazy(() => import("./components/events/EventScoresModal.jsx"));
-const BotExtrasModal = lazy(() => import("./components/roster/BotExtrasModal.jsx"));
+const BotExtrasTab = lazy(() => import("./components/roster/BotExtrasTab.jsx"));
 
 export default function App() {
   const [session, setSession] = useState(undefined); // undefined = checking, null = signed out
@@ -127,7 +127,6 @@ export default function App() {
   const [showImport, setShowImport] = useState(false);
   const [showWosSync, setShowWosSync] = useState(false);
   const [showEventScores, setShowEventScores] = useState(false);
-  const [showBotExtras, setShowBotExtras] = useState(false);
   const [checkingLeavers, setCheckingLeavers] = useState(false);
   const [growthPreset, setGrowthPreset] = useState(null);
   const [inspectMember, setInspectMember] = useState(null);
@@ -1079,6 +1078,15 @@ export default function App() {
 
   const roster = members.filter((m) => m.status !== "left");
   const leaverCount = members.filter((m) => m.status === "left").length;
+  const extrasList = useMemo(
+    () => (Array.isArray(config.wosApiConfig?.externalRoster) ? config.wosApiConfig.externalRoster : []),
+    [config.wosApiConfig?.externalRoster]
+  );
+  const extrasCount = extrasList.length;
+  const externalGameIds = useMemo(
+    () => new Set(extrasList.map((e) => String(e?.gameId || "").trim()).filter(Boolean)),
+    [extrasList]
+  );
 
   const patchWosApiConfig = useCallback(
     async (patch) => {
@@ -1130,13 +1138,14 @@ export default function App() {
   );
 
   const saveExternalRoster = useCallback(
-    async ({ externalRoster, includeExternalInRosterFeed }) => {
+    async ({ externalRoster, includeExternalInRosterFeed, externalRosterCheckedAt }) => {
+      const prevCfg = config.wosApiConfig || {};
       const nextApiCfg = {
-        ...(config.wosApiConfig || {}),
+        ...prevCfg,
         externalRoster: Array.isArray(externalRoster) ? externalRoster : [],
         includeExternalInRosterFeed: includeExternalInRosterFeed !== false,
+        ...(externalRosterCheckedAt !== undefined ? { externalRosterCheckedAt } : {}),
       };
-      const prevCfg = config.wosApiConfig || {};
       setConfig((prev) => ({ ...prev, wosApiConfig: nextApiCfg }));
       const { error } = await supabase.from("settings").update({ wos_api_config: nextApiCfg }).eq("id", 1);
       if (error) {
@@ -1145,6 +1154,62 @@ export default function App() {
       }
     },
     [config.wosApiConfig]
+  );
+
+  const addLeaverToExtras = useCallback(
+    async (member, dest) => {
+      const gid = String(member?.gameId || "").trim();
+      if (!/^\d{4,15}$/.test(gid)) {
+        notify("This former member has no valid numeric Game ID.", "error");
+        return;
+      }
+      const apiCfg = config.wosApiConfig || {};
+      const defaultState = String(apiCfg.stateId || "713").trim() || "713";
+      const merged = mergeExternalRoster(
+        Array.isArray(apiCfg.externalRoster) ? apiCfg.externalRoster : [],
+        [
+          {
+            gameId: gid,
+            name: String(dest?.currentName || member?.name || "").trim(),
+            state: dest?.state ? String(dest.state) : defaultState,
+            ...(dest
+              ? {
+                  allianceAbbr: String(dest.allianceAbbr || "").trim(),
+                  allianceName: String(dest.allianceName || "").trim(),
+                  furnaceLevel: String(dest.furnaceLevel || "").trim(),
+                  power: Number.isFinite(Number(dest.power)) ? Math.round(Number(dest.power)) : 0,
+                }
+              : {}),
+          },
+        ],
+        { defaultState }
+      );
+      try {
+        await saveExternalRoster({
+          externalRoster: merged.list,
+          includeExternalInRosterFeed: apiCfg.includeExternalInRosterFeed !== false,
+        });
+        notify(`Added ${dest?.currentName || member?.name || gid} to Bot Extras.`, "ok");
+      } catch (err) {
+        notify(`Couldn't add to Bot Extras: ${err?.message || "unknown error"}`, "error");
+      }
+    },
+    [config.wosApiConfig, saveExternalRoster, notify]
+  );
+
+  const copyLeaverIds = useCallback(
+    async (ids) => {
+      const clean = (Array.isArray(ids) ? ids : []).filter((s) => /^\d{4,15}$/.test(String(s).trim()));
+      if (clean.length === 0) return;
+      const text = clean.join("\n");
+      try {
+        await navigator.clipboard.writeText(text);
+        notify(`Copied ${clean.length} leaver Game ID${clean.length !== 1 ? "s" : ""} — paste into your bot's Remove Members menu.`, "ok");
+      } catch {
+        window.prompt("Copy leaver Game IDs:", text);
+      }
+    },
+    [notify]
   );
 
   const checkLeaverDestinations = useCallback(async () => {
@@ -1236,7 +1301,18 @@ export default function App() {
       setGrowth(nextGrowth);
       const cfgPatch = { lastSyncedAt: new Date().toISOString() };
       if (plan.allianceInfo) cfgPatch.allianceInfo = plan.allianceInfo;
-      patchWosApiConfig(cfgPatch);
+      if (Array.isArray(plan.newExtras) && plan.newExtras.length > 0) {
+        const prevExternalRoster = Array.isArray(config.wosApiConfig?.externalRoster)
+          ? config.wosApiConfig.externalRoster
+          : [];
+        const mergedExtras = mergeExternalRoster(prevExternalRoster, plan.newExtras, {
+          defaultState: String(config.wosApiConfig?.stateId || "713"),
+        });
+        cfgPatch.externalRoster = mergedExtras.list;
+        snapshot.prevExternalRoster = prevExternalRoster;
+        snapshot.extrasChanged = true;
+      }
+      await patchWosApiConfig(cfgPatch);
       Promise.all([
         fetchLiveHiveRows().catch(() => null),
         fetchAllCombatStats().catch(() => null),
@@ -1255,7 +1331,7 @@ export default function App() {
       });
       return { out, snapshot };
     },
-    [members, growth, combatStats, patchWosApiConfig, captureWeeklySnapshot]
+    [members, growth, combatStats, config.wosApiConfig, patchWosApiConfig, captureWeeklySnapshot]
   );
 
   const undoWosSync = useCallback(async (snapshot) => {
@@ -1281,7 +1357,10 @@ export default function App() {
         return Object.values(map);
       });
     }
-  }, []);
+    if (snapshot?.extrasChanged && Array.isArray(snapshot.prevExternalRoster)) {
+      await patchWosApiConfig({ externalRoster: snapshot.prevExternalRoster });
+    }
+  }, [patchWosApiConfig]);
 
   const exportExcel = useCallback(async () => {
     try {
@@ -1419,6 +1498,15 @@ export default function App() {
     }
   }, [config, members, growth, combatPowerMap, notify]);
 
+  const exportExtrasCsvAction = useCallback(() => {
+    try {
+      const { count } = exportExtrasCsv({ config });
+      notify(`Exported ${count} Bot Extra player${count !== 1 ? "s" : ""} to CSV.`, "ok");
+    } catch (err) {
+      notify(`Extras CSV export failed: ${err.message}`, "error");
+    }
+  }, [config, notify]);
+
   const importBackup = useCallback(
     async (file) => {
       const fresh = await importBackupJson(file, config);
@@ -1471,6 +1559,7 @@ export default function App() {
     dashboard: "Dashboard",
     roster: "Roster",
     leavers: "Leavers",
+    extras: "Bot Extras",
     growth: "Player Data",
     events: "Events",
     assignments: "Battle Plans",
@@ -1488,6 +1577,7 @@ export default function App() {
             allianceName={config.allianceName}
             leaderName={config.leaderName}
             leaverCount={leaverCount}
+            extrasCount={extrasCount}
             collapsed={sidebarCollapsed}
             onToggleCollapse={toggleSidebar}
             theme={theme}
@@ -1543,16 +1633,6 @@ export default function App() {
                 )}
                 {!isGuest && tab === "roster" && (
                   <>
-                    <button
-                      className="wsc-btn"
-                      onClick={() => setShowBotExtras(true)}
-                      title="Manage non-alliance Game IDs (alts, farms, friends) included in the Discord bot roster-feed API"
-                    >
-                      <UserPlus size={13} /> Bot Extras
-                      {Array.isArray(config.wosApiConfig?.externalRoster) && config.wosApiConfig.externalRoster.length > 0
-                        ? ` (${config.wosApiConfig.externalRoster.length})`
-                        : ""}
-                    </button>
                     <button
                       className="wsc-btn"
                       disabled={roster.length === 0}
@@ -1695,7 +1775,27 @@ export default function App() {
                   homeTag={String(config.wosApiConfig?.allianceTag || "NFG")}
                   onCheckDestinations={checkLeaverDestinations}
                   checkingDestinations={checkingLeavers}
+                  externalGameIds={externalGameIds}
+                  onAddToExtras={addLeaverToExtras}
+                  onCopyLeaverIds={copyLeaverIds}
                 />
+              )}
+              {!isGuest && tab === "extras" && (
+                <Suspense
+                  fallback={
+                    <div className="wsc-card" style={{ textAlign: "center", padding: 36, color: "var(--steel)" }}>
+                      Loading Bot Extras…
+                    </div>
+                  }
+                >
+                  <BotExtrasTab
+                    config={config}
+                    members={members}
+                    onSaveExternal={saveExternalRoster}
+                    onExportExtrasCsv={exportExtrasCsvAction}
+                    notify={notify}
+                  />
+                </Suspense>
               )}
               {tab === "growth" && (
                 <GrowthTab
@@ -1773,7 +1873,7 @@ export default function App() {
             </div>
           </div>
 
-          <BottomNav tab={tab} setTab={setTab} leaverCount={leaverCount} isGuest={isGuest} />
+          <BottomNav tab={tab} setTab={setTab} leaverCount={leaverCount} extrasCount={extrasCount} isGuest={isGuest} />
 
           {!isGuest && showConfig && (
             <ConfigModal
@@ -1790,7 +1890,7 @@ export default function App() {
               onExportBackup={exportBackup}
               onImportBackup={importBackup}
               onSendDiscord={setDiscordPushPayload}
-              onOpenBotExtras={() => setShowBotExtras(true)}
+              onOpenBotExtras={() => setTab("extras")}
             />
           )}
           {!isGuest && (
@@ -1841,17 +1941,6 @@ export default function App() {
                 members={members}
                 onSendDiscord={setDiscordPushPayload}
                 onClose={() => setShowEventScores(false)}
-                notify={notify}
-              />
-            </Suspense>
-          )}
-          {!isGuest && showBotExtras && (
-            <Suspense fallback={null}>
-              <BotExtrasModal
-                config={config}
-                members={members}
-                onSaveExternal={saveExternalRoster}
-                onClose={() => setShowBotExtras(false)}
                 notify={notify}
               />
             </Suspense>

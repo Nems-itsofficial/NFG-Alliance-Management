@@ -30,6 +30,15 @@ export function WosSyncModal({
   );
   const stateId = String(apiCfg.stateId || "713").trim();
   const allianceTag = String(apiCfg.allianceTag || "NFG").trim();
+  const externalIdSet = useMemo(
+    () =>
+      new Set(
+        (Array.isArray(apiCfg.externalRoster) ? apiCfg.externalRoster : [])
+          .map((e) => String(e?.gameId || "").trim())
+          .filter(Boolean)
+      ),
+    [apiCfg.externalRoster]
+  );
 
   const [usage, setUsage] = useState(null);
   const [usageLoading, setUsageLoading] = useState(false);
@@ -130,7 +139,20 @@ export function WosSyncModal({
       }
       const normalized = rawMembers.map(normalizeWosMember).filter(Boolean);
       const matched = matchWosAllianceMembers(normalized, members, growth);
-      setRows(matched.rows);
+      const taggedRows = matched.rows.map((r) => {
+        if (r.matchKind === "new" || r.matchKind === "returning") {
+          const cid = String(r.api.chiefId || "").trim();
+          const alreadyInExtras = Boolean(cid && externalIdSet.has(cid));
+          return {
+            ...r,
+            destination: alreadyInExtras ? "skip" : "roster",
+            checked: !alreadyInExtras,
+            alreadyInExtras,
+          };
+        }
+        return { ...r, destination: "roster", alreadyInExtras: false };
+      });
+      setRows(taggedRows);
       setMissingActive(matched.missingActive);
       setPartialGuard(matched.partialGuardTriggered);
       setSelectedMissingIds(new Set());
@@ -239,9 +261,21 @@ export function WosSyncModal({
     [rows]
   );
 
-  const toggleAllNew = (checked) => {
+  const setRowDestination = (idx, dest) => {
+    if (dest === "roster") updateRow(idx, { destination: "roster", checked: true });
+    else if (dest === "extras") updateRow(idx, { destination: "extras", checked: true });
+    else updateRow(idx, { destination: "skip", checked: false });
+  };
+
+  const setAllNewDestination = (dest) => {
     setRows((prev) =>
-      prev.map((r) => (r.matchKind === "new" || r.matchKind === "returning" ? { ...r, checked } : r))
+      prev.map((r) => {
+        if (r.matchKind !== "new" && r.matchKind !== "returning") return r;
+        if (dest === "extras" && !r.api.chiefId) return { ...r, destination: "skip", checked: false };
+        if (dest === "roster") return { ...r, destination: "roster", checked: true };
+        if (dest === "extras") return { ...r, destination: "extras", checked: true };
+        return { ...r, destination: "skip", checked: false };
+      })
     );
   };
 
@@ -258,11 +292,16 @@ export function WosSyncModal({
     const seen = new Set();
     let updates = 0;
     let newCount = 0;
+    let extrasCount = 0;
     let renames = 0;
     let rankChanges = 0;
     let conflicts = 0;
 
     for (const r of selected) {
+      if (r.destination === "extras") {
+        if (r.api.chiefId) extrasCount += 1;
+        continue;
+      }
       if (r.choice === "__new") {
         newCount += 1;
         continue;
@@ -286,6 +325,7 @@ export function WosSyncModal({
       total: updates + newCount,
       updates,
       newCount,
+      extrasCount,
       renames,
       rankChanges,
       conflicts,
@@ -294,20 +334,36 @@ export function WosSyncModal({
   }, [rows, renameNames, selectedMissingIds, partialGuard, missingActive]);
 
   const handleApply = async () => {
-    if (!rows || !planSummary || (planSummary.total === 0 && planSummary.markLeft === 0)) return;
+    if (!rows || !planSummary || (planSummary.total === 0 && planSummary.extrasCount === 0 && planSummary.markLeft === 0)) return;
     setErrorMsg("");
     setBusyMode("apply");
     try {
       const today = todayStr();
-      const selected = rows.filter((r) => r.checked && r.choice);
+      const selected = rows.filter((r) => r.checked && (r.choice || r.destination === "extras"));
       const seen = new Set();
       const memberUpdates = [];
       const growthUpdates = [];
       const combatUpdates = [];
       const newMembers = [];
+      const newExtras = [];
 
       for (const r of selected) {
         const api = r.api;
+        if (r.destination === "extras") {
+          const cid = String(api.chiefId || "").trim();
+          if (cid) {
+            newExtras.push({
+              gameId: cid,
+              name: api.name || "",
+              state: stateId,
+              allianceAbbr: allianceTag,
+              allianceName: syncMeta?.allianceName || "",
+              furnaceLevel: api.furnaceLevel || "",
+              power: Number.isFinite(Number(api.power)) ? Math.round(Number(api.power)) : 0,
+            });
+          }
+          continue;
+        }
         if (r.choice === "__new") {
           const classes = decodeWosTroops(api.troops, {});
           newMembers.push({
@@ -411,6 +467,7 @@ export function WosSyncModal({
 
       const { snapshot } = await onApply({
         newMembers,
+        newExtras,
         memberUpdates,
         growthUpdates,
         combatUpdates,
@@ -419,7 +476,9 @@ export function WosSyncModal({
       setLastResult({
         summary: `Updated ${planSummary.updates} member${planSummary.updates !== 1 ? "s" : ""}${
           planSummary.newCount ? `, added ${planSummary.newCount} new` : ""
-        }${planSummary.markLeft ? `, marked ${planSummary.markLeft} as left` : ""}.`,
+        }${planSummary.extrasCount ? `, sent ${planSummary.extrasCount} to Bot Extras` : ""}${
+          planSummary.markLeft ? `, marked ${planSummary.markLeft} as left` : ""
+        }.`,
         snapshot,
       });
       setRows(null);
@@ -774,17 +833,32 @@ export function WosSyncModal({
             >
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
                 <div style={{ fontSize: 12, fontWeight: 600, color: "var(--frost)" }}>
-                  New / Returning in live game roster ({newRowsWithIdx.length}) — uncheck anyone you don&apos;t want added:
+                  New / Returning in live game roster ({newRowsWithIdx.length}) — choose Roster, Bot Extras, or Skip:
                 </div>
                 {newRowsWithIdx.length > 0 && (
-                  <label style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer", fontSize: 12 }}>
-                    <input
-                      type="checkbox"
-                      checked={newRowsWithIdx.length > 0 && newRowsWithIdx.every(({ r }) => r.checked)}
-                      onChange={(e) => toggleAllNew(e.target.checked)}
-                    />
-                    Select all new
-                  </label>
+                  <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className="wsc-btn wsc-btn-sm"
+                      onClick={() => setAllNewDestination("roster")}
+                    >
+                      All &rarr; Roster
+                    </button>
+                    <button
+                      type="button"
+                      className="wsc-btn wsc-btn-sm"
+                      onClick={() => setAllNewDestination("extras")}
+                    >
+                      All &rarr; Extras
+                    </button>
+                    <button
+                      type="button"
+                      className="wsc-btn wsc-btn-sm"
+                      onClick={() => setAllNewDestination("skip")}
+                    >
+                      Skip all
+                    </button>
+                  </div>
                 )}
               </div>
               {newRowsWithIdx.length === 0 ? (
@@ -797,8 +871,10 @@ export function WosSyncModal({
                     const troopsSummary = (r.api.troops || [])
                       .map((t) => `T${t.tier}${t.fire_crystal_level ? `FC${t.fire_crystal_level}` : ""}`)
                       .join("/");
+                    const dest = r.destination || (r.checked ? "roster" : "skip");
+                    const canSendExtras = Boolean(r.api.chiefId);
                     return (
-                      <label
+                      <div
                         key={`${r.api.chiefId || r.api.name}-${idx}`}
                         style={{
                           display: "flex",
@@ -806,18 +882,17 @@ export function WosSyncModal({
                           gap: 8,
                           padding: "7px 9px",
                           borderRadius: 7,
-                          cursor: "pointer",
-                          background: r.checked ? "var(--accent-soft)" : "transparent",
+                          background:
+                            dest === "roster"
+                              ? "rgba(52, 195, 143, 0.08)"
+                              : dest === "extras"
+                                ? "var(--accent-soft)"
+                                : "transparent",
                           border: "1px solid var(--border-soft)",
                           fontSize: 12.5,
                           flexWrap: "wrap",
                         }}
                       >
-                        <input
-                          type="checkbox"
-                          checked={r.checked}
-                          onChange={(e) => updateRow(idx, { checked: e.target.checked })}
-                        />
                         <span
                           style={{
                             fontFamily: "var(--font-mono)",
@@ -838,6 +913,14 @@ export function WosSyncModal({
                             Returning
                           </span>
                         )}
+                        {r.alreadyInExtras && (
+                          <span
+                            className="wsc-pill"
+                            style={{ fontSize: 10, background: "var(--accent-soft)", color: "var(--frost)" }}
+                          >
+                            In Bot Extras
+                          </span>
+                        )}
                         <span style={{ fontSize: 11, color: "var(--steel-dim)", fontFamily: "var(--font-mono)" }}>
                           ID {r.api.chiefId || "—"}
                         </span>
@@ -846,17 +929,51 @@ export function WosSyncModal({
                           {r.api.furnaceLevel ? ` · ${r.api.furnaceLevel}` : ""}
                           {troopsSummary ? ` · ${troopsSummary}` : ""}
                         </span>
-                        <span
+                        <div
                           style={{
                             marginLeft: "auto",
-                            fontSize: 11,
-                            fontWeight: 600,
-                            color: r.checked ? "var(--success)" : "var(--steel-dim)",
+                            display: "inline-flex",
+                            border: "1px solid var(--border-soft)",
+                            borderRadius: 7,
+                            overflow: "hidden",
+                            background: "var(--surface-sub)",
                           }}
                         >
-                          {r.checked ? "Will add to roster" : "Skip"}
-                        </span>
-                      </label>
+                          {[
+                            ["roster", "Roster", true, "rgba(52, 195, 143, 0.18)", "var(--success)"],
+                            ["extras", "Bot Extras", canSendExtras, "var(--accent-soft)", "var(--frost-bright)"],
+                            ["skip", "Skip", true, "var(--panel-2)", "var(--steel)"],
+                          ].map(([key, label, enabled, activeBg, activeColor]) => {
+                            const active = dest === key;
+                            return (
+                              <button
+                                key={key}
+                                type="button"
+                                disabled={!enabled}
+                                onClick={() => setRowDestination(idx, key)}
+                                title={
+                                  key === "extras" && !enabled
+                                    ? "Needs a Game ID to send to Bot Extras"
+                                    : undefined
+                                }
+                                style={{
+                                  padding: "3px 9px",
+                                  fontSize: 11,
+                                  fontWeight: active ? 700 : 500,
+                                  border: "none",
+                                  cursor: enabled ? "pointer" : "not-allowed",
+                                  opacity: enabled ? 1 : 0.4,
+                                  background: active ? activeBg : "transparent",
+                                  color: active ? activeColor : "var(--steel-dim)",
+                                  fontFamily: "var(--font-body)",
+                                }}
+                              >
+                                {label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
                     );
                   })}
                 </div>
@@ -995,7 +1112,21 @@ export function WosSyncModal({
                         <input
                           type="checkbox"
                           checked={r.checked}
-                          onChange={(e) => updateRow(i, { checked: e.target.checked })}
+                          onChange={(e) => {
+                            const nextChecked = e.target.checked;
+                            if (r.matchKind === "new" || r.matchKind === "returning") {
+                              updateRow(i, {
+                                checked: nextChecked,
+                                destination: nextChecked
+                                  ? r.destination === "extras"
+                                    ? "extras"
+                                    : "roster"
+                                  : "skip",
+                              });
+                            } else {
+                              updateRow(i, { checked: nextChecked });
+                            }
+                          }}
                         />
                       </td>
                       <td>
@@ -1005,21 +1136,26 @@ export function WosSyncModal({
                         </div>
                       </td>
                       <td>
-                        {r.matchKind === "id" && (
+                        {r.destination === "extras" && (
+                          <span style={{ fontSize: 11, color: "var(--frost)", fontWeight: 700 }}>
+                            &rarr; Bot Extras
+                          </span>
+                        )}
+                        {r.destination !== "extras" && r.matchKind === "id" && (
                           <span style={{ fontSize: 11, color: "var(--success)", fontWeight: 700 }}>ID match</span>
                         )}
-                        {r.matchKind === "exact" && (
+                        {r.destination !== "extras" && r.matchKind === "exact" && (
                           <span style={{ fontSize: 11, color: "var(--frost)", fontWeight: 600 }}>Exact</span>
                         )}
-                        {r.matchKind === "returning" && (
+                        {r.destination !== "extras" && r.matchKind === "returning" && (
                           <span style={{ fontSize: 11, color: "var(--amber)", fontWeight: 700 }}>Returning</span>
                         )}
-                        {r.matchKind === "check" && (
+                        {r.destination !== "extras" && r.matchKind === "check" && (
                           <span style={{ fontSize: 11, color: "var(--amber)", fontWeight: 700 }}>
                             Check → {m?.name}
                           </span>
                         )}
-                        {r.matchKind === "new" && (
+                        {r.destination !== "extras" && r.matchKind === "new" && (
                           <span style={{ fontSize: 11, color: "var(--frost)", fontWeight: 700 }}>+ New</span>
                         )}
                         {renameNames && m && r.api.name && r.api.name !== m.name && (
@@ -1060,7 +1196,8 @@ export function WosSyncModal({
             }}
           >
             <div style={{ fontSize: 12, color: "var(--steel-dim)" }}>
-              {planSummary.updates} update{planSummary.updates !== 1 ? "s" : ""} · {planSummary.newCount} new · {planSummary.rankChanges} rank change
+              {planSummary.updates} update{planSummary.updates !== 1 ? "s" : ""} · {planSummary.newCount} new
+              {planSummary.extrasCount ? ` · ${planSummary.extrasCount} → Bot Extras` : ""} · {planSummary.rankChanges} rank change
               {planSummary.rankChanges !== 1 ? "s" : ""} · {planSummary.renames} rename
               {planSummary.renames !== 1 ? "s" : ""}
               {planSummary.markLeft ? ` · ${planSummary.markLeft} mark left` : ""}
@@ -1076,11 +1213,16 @@ export function WosSyncModal({
               <button
                 type="button"
                 className="wsc-btn wsc-btn-primary"
-                disabled={busyMode === "apply" || (planSummary.total === 0 && planSummary.markLeft === 0)}
+                disabled={
+                  busyMode === "apply" ||
+                  (planSummary.total === 0 && planSummary.extrasCount === 0 && planSummary.markLeft === 0)
+                }
                 onClick={handleApply}
               >
                 <Save size={13} />{" "}
-                {busyMode === "apply" ? "Saving…" : `Apply ${planSummary.total + planSummary.markLeft} changes`}
+                {busyMode === "apply"
+                  ? "Saving…"
+                  : `Apply ${planSummary.total + planSummary.extrasCount + planSummary.markLeft} changes`}
               </button>
             </div>
           </div>

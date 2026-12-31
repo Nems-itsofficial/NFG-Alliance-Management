@@ -430,7 +430,7 @@ export function ConfigModal({
                   onOpenBotExtras();
                 }}
               >
-                Manage Bot Extra IDs ({Array.isArray(config.wosApiConfig?.externalRoster) ? config.wosApiConfig.externalRoster.length : 0})
+                Open Bot Extras tab ({Array.isArray(config.wosApiConfig?.externalRoster) ? config.wosApiConfig.externalRoster.length : 0})
               </button>
             )}
             <span style={{ fontSize: 11.5, color: "var(--steel-dim)" }}>
