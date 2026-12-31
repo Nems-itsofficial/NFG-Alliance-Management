@@ -98,8 +98,13 @@ export async function exportBackupJson({
 }
 
 export function exportRosterCsv({ config = {}, members = [], growth = [], combatPowerMap = {} } = {}) {
-  const stateId = String(config?.wosApiConfig?.stateId || "713").trim();
-  const { csv, count } = buildRosterCsv({ members, growth, combatPowerMap, stateId });
+  const apiCfg = config?.wosApiConfig || {};
+  const stateId = String(apiCfg.stateId || "713").trim();
+  const externalPlayers =
+    apiCfg.includeExternalInRosterFeed !== false && Array.isArray(apiCfg.externalRoster)
+      ? apiCfg.externalRoster
+      : [];
+  const { csv, count } = buildRosterCsv({ members, growth, combatPowerMap, stateId, externalPlayers });
   const slug = String(config?.allianceName || "alliance")
     .trim()
     .toLowerCase()

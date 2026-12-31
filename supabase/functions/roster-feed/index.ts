@@ -125,6 +125,7 @@ interface RosterMemberOut {
   fid: string;
   name: string;
   rank: string;
+  external: boolean;
   state: number;
   furnace_level: string;
   furnace_level_num: number | null;
@@ -199,11 +200,26 @@ Deno.serve(async (req: Request) => {
 
     const wosCfg = (settingsRes.data?.wos_api_config && typeof settingsRes.data.wos_api_config === "object"
       ? settingsRes.data.wos_api_config
-      : {}) as { stateId?: string | number; allianceTag?: string; lastSyncedAt?: string };
+      : {}) as {
+      stateId?: string | number;
+      allianceTag?: string;
+      lastSyncedAt?: string;
+      externalRoster?: Array<{
+        gameId?: string | number;
+        name?: string;
+        state?: string | number;
+        furnaceLevel?: string | number;
+        power?: number | string;
+        addedAt?: string;
+        updatedAt?: string;
+      }>;
+      includeExternalInRosterFeed?: boolean;
+    };
 
     const stateNum = Number(String(wosCfg.stateId ?? "713").trim()) || 713;
     const allianceTag = String(wosCfg.allianceTag ?? "NFG").trim() || "NFG";
     const lastSyncedAt = String(wosCfg.lastSyncedAt ?? "").trim();
+    const includeExternalInNfg = wosCfg.includeExternalInRosterFeed !== false;
 
     const growthById = new Map<string, Record<string, unknown>>();
     for (const g of growthRes.data || []) {
@@ -241,6 +257,7 @@ Deno.serve(async (req: Request) => {
         fid,
         name: String(m.name ?? ""),
         rank: String(m.rank ?? ""),
+        external: false,
         state: stateNum,
         furnace_level: fc.label,
         furnace_level_num: fc.num,
@@ -265,17 +282,57 @@ Deno.serve(async (req: Request) => {
 
     roster.sort((a, b) => b.power - a.power || a.name.localeCompare(b.name));
 
-    // Single player lookup: /players/:id OR ?id= / ?fid= on root
+    const activeFids = new Set(roster.map((r) => r.id));
+    const seenExt = new Set<string>();
+    const externalMembers: RosterMemberOut[] = [];
+    for (const ext of Array.isArray(wosCfg.externalRoster) ? wosCfg.externalRoster : []) {
+      const fid = String(ext?.gameId ?? "").trim();
+      if (!fid || activeFids.has(fid) || seenExt.has(fid)) continue;
+      seenExt.add(fid);
+      const fc = formatFcLevel(ext?.furnaceLevel);
+      const extStateNum = Number(String(ext?.state ?? stateNum).trim()) || stateNum;
+      externalMembers.push({
+        id: fid,
+        fid,
+        name: String(ext?.name ?? "").trim() || `Player ${fid}`,
+        rank: "EXT",
+        external: true,
+        state: extStateNum,
+        furnace_level: fc.label,
+        furnace_level_num: fc.num,
+        power: Math.max(0, Math.round(Number(ext?.power ?? 0) || 0)),
+        combat_power: 0,
+        kills: 0,
+        vip: null,
+        troops: {
+          infantry: "",
+          lancer: "",
+          marksman: "",
+          infantry_tier: null,
+          lancer_tier: null,
+          marksman_tier: null,
+          infantry_fc: "",
+          lancer_fc: "",
+          marksman_fc: "",
+        },
+        updated_at: String(ext?.updatedAt || ext?.addedAt || lastSyncedAt).trim(),
+      });
+    }
+    externalMembers.sort((a, b) => b.power - a.power || a.name.localeCompare(b.name));
+
+    const allMembers = [...roster, ...externalMembers];
+
+    // Single player lookup: /players/:id OR ?id= / ?fid= on root (searches active NFG + extra players)
     const queryFid = (url.searchParams.get("id") || url.searchParams.get("fid") || "").trim();
     if (segments.length === 2 && segments[0].toLowerCase() === "players") {
       const targetId = segments[1].trim();
-      const found = roster.find((r) => r.id === targetId);
-      if (!found) return jsonResponse({ error: "Player not found in active roster" }, 404);
+      const found = allMembers.find((r) => r.id === targetId);
+      if (!found) return jsonResponse({ error: "Player not found in active roster or extra list" }, 404);
       return jsonResponse(found as unknown as Record<string, unknown>, 200);
     }
     if (segments.length === 0 && queryFid) {
-      const found = roster.find((r) => r.id === queryFid);
-      if (!found) return jsonResponse({ error: "Player not found in active roster" }, 404);
+      const found = allMembers.find((r) => r.id === queryFid);
+      if (!found) return jsonResponse({ error: "Player not found in active roster or extra list" }, 404);
       return jsonResponse(found as unknown as Record<string, unknown>, 200);
     }
 
@@ -304,16 +361,25 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: "Not found" }, 404);
     }
 
-    if (requestedTag && requestedTag.trim().toLowerCase() !== allianceTag.toLowerCase()) {
+    const tagLower = requestedTag.trim().toLowerCase();
+    const isExtraAlias = ["ext", "alts", "extra"].includes(tagLower);
+    if (requestedTag && !isExtraAlias && tagLower !== allianceTag.toLowerCase()) {
       return jsonResponse({ error: `Alliance [${requestedTag}] not found` }, 404);
     }
-    if (requestedState && requestedState.trim() !== String(stateNum)) {
+    if (!isExtraAlias && requestedState && requestedState.trim() !== String(stateNum)) {
       return jsonResponse({ error: `State ${requestedState} not found` }, 404);
     }
 
+    const outMembers = isExtraAlias
+      ? externalMembers
+      : includeExternalInNfg
+        ? allMembers
+        : roster;
+    const outTag = isExtraAlias ? "EXT" : allianceTag;
+
     if ((url.searchParams.get("format") || "").toLowerCase() === "csv") {
       const lines = ["ID,Name,FC Level,State,Power,Combat Power"];
-      for (const r of roster) {
+      for (const r of outMembers) {
         lines.push(
           [r.id, r.name, r.furnace_level, r.state, r.power, r.combat_power].map(escapeCsvCell).join(",")
         );
@@ -323,7 +389,7 @@ Deno.serve(async (req: Request) => {
         headers: {
           ...CORS_HEADERS,
           "Content-Type": "text/csv; charset=utf-8",
-          "Content-Disposition": `attachment; filename="${allianceTag.toLowerCase()}-roster.csv"`,
+          "Content-Disposition": `attachment; filename="${outTag.toLowerCase()}-roster.csv"`,
           "Cache-Control": "no-store",
         },
       });
@@ -331,11 +397,12 @@ Deno.serve(async (req: Request) => {
 
     return jsonResponse(
       {
-        alliance: allianceTag,
+        alliance: outTag,
         state: stateNum,
-        count: roster.length,
+        count: outMembers.length,
+        external_count: isExtraAlias ? externalMembers.length : includeExternalInNfg ? externalMembers.length : 0,
         updated_at: lastSyncedAt || new Date().toISOString(),
-        members: roster,
+        members: outMembers,
       },
       200
     );

@@ -39,6 +39,7 @@ import {
   formatChiefGearTier,
   getHeroGearStyle,
   getWeekKey,
+  parseExternalPlayerInput,
   summarizeHeroGear,
   wosChiefGearSlot,
   wosHeroGearSlot,
@@ -1260,6 +1261,37 @@ describe("wosGear mappers, 100→200 hero gear tiers & weekly growth snapshots",
       "ID,Name,FC Level,State,Power,Combat Power",
       "222,Alice,FC 10,713,1500000001,340000000",
       '111,"Bob, ""Tank""",FC 9,713,900000000,210000000',
+    ]);
+  });
+
+  it("parses external bot IDs cleanly and appends deduplicated external players to CSV", () => {
+    const parsed = parseExternalPlayerInput(
+      "12345678\n87654321, My Farm\n12345678\n55556666 - FriendAlt\n99990000, 77778888\nbad_token 12",
+      "713"
+    );
+    expect(parsed).toEqual([
+      { gameId: "12345678", name: "", state: "713" },
+      { gameId: "87654321", name: "My Farm", state: "713" },
+      { gameId: "55556666", name: "FriendAlt", state: "713" },
+      { gameId: "99990000", name: "", state: "713" },
+      { gameId: "77778888", name: "", state: "713" },
+    ]);
+
+    const { csv, count } = buildRosterCsv({
+      stateId: "713",
+      members: [{ id: "m1", gameId: "11111", name: "Alice", status: "active" }],
+      growth: [{ memberId: "m1", furnaceLevel: "FC10", power: 1_000_000_000 }],
+      combatPowerMap: { m1: 300_000_000 },
+      externalPlayers: [
+        { gameId: "11111", name: "DupAlice", state: "713", furnaceLevel: "FC5", power: 100 },
+        { gameId: "87654321", name: "My Farm", state: "719", furnaceLevel: "FC8", power: 400_000_000 },
+      ],
+    });
+    expect(count).toBe(2);
+    expect(csv.trim().split("\r\n")).toEqual([
+      "ID,Name,FC Level,State,Power,Combat Power",
+      "11111,Alice,FC 10,713,1000000000,300000000",
+      "87654321,My Farm,FC 8,719,400000000,0",
     ]);
   });
 });

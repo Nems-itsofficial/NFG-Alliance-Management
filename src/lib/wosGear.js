@@ -399,26 +399,83 @@ function escapeCsvCell(value) {
 }
 
 /**
+ * Parses single or multi-line / comma-separated external Game ID inputs.
+ * Supports: "12345678", "12345678, FarmAlt", "12345678 - Alt2", "12345678\tAlt3", or "12345678 87654321".
+ */
+export function parseExternalPlayerInput(rawText, defaultState = "713") {
+  const cleanState = String(defaultState || "713").trim() || "713";
+  const seen = new Set();
+  const out = [];
+  const lines = String(rawText || "").split(/\r?\n/);
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    // Check "ID, Name" / "ID - Name" / "ID\tName" where the part after delimiter is NOT just another numeric ID
+    const labeledMatch = line.match(/^(\d{4,15})\s*[,;\t\-–—]\s*(.+)$/);
+    if (labeledMatch) {
+      const id = labeledMatch[1];
+      const rest = labeledMatch[2].trim();
+      const allNumericIds = rest
+        .split(/[\s,;]+/)
+        .filter(Boolean)
+        .every((tok) => /^\d{4,15}$/.test(tok));
+      if (!allNumericIds) {
+        if (!seen.has(id)) {
+          seen.add(id);
+          out.push({ gameId: id, name: rest, state: cleanState });
+        }
+        continue;
+      }
+    }
+
+    // Otherwise extract all valid numeric IDs separated by commas, semicolons, or whitespace
+    const tokens = line.split(/[\s,;]+/).filter(Boolean);
+    for (const tok of tokens) {
+      if (/^\d{4,15}$/.test(tok) && !seen.has(tok)) {
+        seen.add(tok);
+        out.push({ gameId: tok, name: "", state: cleanState });
+      }
+    }
+  }
+  return out;
+}
+
+/**
  * Builds an RFC-4180 UTF-8 CSV of active members with non-empty Game IDs.
+ * Optionally appends deduplicated non-alliance externalPlayers (skipping IDs already in active members).
  * Columns: ID,Name,FC Level,State,Power,Combat Power
  */
-export function buildRosterCsv({ members = [], growth = [], combatPowerMap = {}, stateId = "713" } = {}) {
+export function buildRosterCsv({
+  members = [],
+  growth = [],
+  combatPowerMap = {},
+  stateId = "713",
+  externalPlayers = [],
+} = {}) {
   const growthById = Object.fromEntries((growth || []).map((g) => [g.memberId, g]));
   const cleanState = String(stateId || "713").trim();
+  const seenIds = new Set();
+
+  const formatFc = (raw) => {
+    const rawFc = String(raw || "").trim();
+    const fcMatch = rawFc.toUpperCase().match(/^FC\s*(\d+)$/);
+    return fcMatch ? `FC ${fcMatch[1]}` : rawFc;
+  };
 
   const rows = (members || [])
     .filter((m) => m && m.status !== "left" && String(m.gameId || "").trim() !== "")
     .map((m) => {
+      const id = String(m.gameId).trim();
+      seenIds.add(id);
       const g = growthById[m.id];
-      const rawFc = String(g?.furnaceLevel || "").trim();
-      const fcMatch = rawFc.toUpperCase().match(/^FC(\d+)$/);
-      const fcLevel = fcMatch ? `FC ${fcMatch[1]}` : rawFc;
       const power = Math.max(0, Math.round(Number(g?.power || 0) || 0));
       const combatPower = Math.max(0, Math.round(Number(combatPowerMap?.[m.id] || 0) || 0));
       return {
-        id: String(m.gameId).trim(),
+        id,
         name: String(m.name || ""),
-        fcLevel,
+        fcLevel: formatFc(g?.furnaceLevel),
         state: cleanState,
         power,
         combatPower,
@@ -426,11 +483,27 @@ export function buildRosterCsv({ members = [], growth = [], combatPowerMap = {},
     })
     .sort((a, b) => b.power - a.power || a.name.localeCompare(b.name));
 
+  const extRows = [];
+  for (const ext of Array.isArray(externalPlayers) ? externalPlayers : []) {
+    const id = String(ext?.gameId || "").trim();
+    if (!id || seenIds.has(id)) continue;
+    seenIds.add(id);
+    extRows.push({
+      id,
+      name: String(ext?.name || "").trim() || `Player ${id}`,
+      fcLevel: formatFc(ext?.furnaceLevel),
+      state: String(ext?.state || cleanState).trim() || cleanState,
+      power: Math.max(0, Math.round(Number(ext?.power || 0) || 0)),
+      combatPower: 0,
+    });
+  }
+  extRows.sort((a, b) => b.power - a.power || a.name.localeCompare(b.name));
+
   const lines = ["ID,Name,FC Level,State,Power,Combat Power"];
-  for (const r of rows) {
+  for (const r of [...rows, ...extRows]) {
     lines.push(
       [r.id, r.name, r.fcLevel, r.state, r.power, r.combatPower].map(escapeCsvCell).join(",")
     );
   }
-  return { csv: `${lines.join("\r\n")}\r\n`, count: rows.length };
+  return { csv: `${lines.join("\r\n")}\r\n`, count: rows.length + extRows.length };
 }

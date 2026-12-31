@@ -22,6 +22,7 @@ export function ConfigModal({
   onExportBackup,
   onImportBackup,
   onSendDiscord,
+  onOpenBotExtras,
 }) {
   const [section, setSection] = useState(initialSection);
   const [name, setName] = useState(config.allianceName || "");
@@ -420,6 +421,18 @@ export function ConfigModal({
             <button type="button" className="wsc-btn wsc-btn-sm" disabled={wosTesting} onClick={testWosKey}>
               <KeyRound size={12} /> {wosTesting ? "Testing…" : "Test & Check Quota"}
             </button>
+            {onOpenBotExtras && (
+              <button
+                type="button"
+                className="wsc-btn wsc-btn-sm"
+                onClick={() => {
+                  onClose();
+                  onOpenBotExtras();
+                }}
+              >
+                Manage Bot Extra IDs ({Array.isArray(config.wosApiConfig?.externalRoster) ? config.wosApiConfig.externalRoster.length : 0})
+              </button>
+            )}
             <span style={{ fontSize: 11.5, color: "var(--steel-dim)" }}>
               Click &quot;Save settings&quot; below to persist changes.
             </span>
